@@ -2411,7 +2411,6 @@ void GLWidgetManager::copyBackBuffer2Texture(void)
       cout << "mouseX " << _pd->mouseX << " mouseY " << _pd->mouseY << endl;
     }
 
-    cout << "renderSelectionBuffer\n";
     w3->renderSelectionBuffer(ViewState::glSELECTRENDER_POLYGON, obj);
 
     //glFlush(); // or glFinish() ?

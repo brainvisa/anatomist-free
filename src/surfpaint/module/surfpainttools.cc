@@ -1412,12 +1412,18 @@ void SurfpaintTools::fillHolesOnPath (void)
     Adds 1 item in holeCount (n)
   */
   clearUndoneHolesPaths();
+  if(listIndexVertexBrushPath.size() < 2)
+    return;
 
   unsigned last = 0, nholes = 0;
   if( !d->holeVertexIndices.empty() )
     last = d->holeVertexIndices.back();
   if( last > 0 )
     --last;
+
+  if( last >= listIndexVertexBrushPath.size() )
+    return; // history is inconsistent, should not happen
+  
   vector<unsigned>::iterator it = listIndexVertexBrushPath.begin() + last;
 
   for (; it < listIndexVertexBrushPath.end()-1; ++it, ++last)
@@ -1429,7 +1435,7 @@ void SurfpaintTools::fillHolesOnPath (void)
 
     if( ite == voisins.end() && ( (*it) != *(it+1) ) )
     {
-      addSimpleShortPath( *it, *(it+1) );
+      if(addSimpleShortPath( *it, *(it+1) ));
       ++nholes;
     }
   }
@@ -1444,7 +1450,10 @@ void SurfpaintTools::closeBrushPath()
     return;
   unsigned from = *listIndexVertexBrushPath.rbegin();
   unsigned to = *listIndexVertexBrushPath.begin();
-  addSimpleShortPath( from, to );
+  if( from == to )
+    return;
+  if(!addSimpleShortPath( from, to ))
+    return;
   listIndexVertexBrushPath.push_back( to );
   d->holeVertexIndices.push_back( listIndexVertexBrushPath.size() );
   d->holeCount.push_back( 1 ); // 1 path added this step
@@ -1691,7 +1700,7 @@ void SurfpaintTools::redoGeodesicPath()
 }
 
 
-void SurfpaintTools::addSimpleShortPath(int indexSource,int indexDest)
+bool SurfpaintTools::addSimpleShortPath(int indexSource,int indexDest)
 {
   /* adds n in listIndexVertexHolesPath
      adds 1 item (n) in numIndexVertexHolesPath
@@ -1700,7 +1709,6 @@ void SurfpaintTools::addSimpleShortPath(int indexSource,int indexDest)
   unsigned i;
 
   AimsSurfaceTriangle *tmpMeshOut;
-  tmpMeshOut = new AimsSurfaceTriangle;
 
   Material mat;
   mat.setRenderProperty(Material::Ghost, 1);
@@ -1714,6 +1722,13 @@ void SurfpaintTools::addSimpleShortPath(int indexSource,int indexDest)
 
   sp->shortestPath_1_1_ind_xyz (source_vertex_index, target_vertex_index,
                                 indexList, vertexList );
+  if (vertexList.empty() || indexList.empty())
+  {
+    cerr << "SurfpaintTools: no path between vertices " << indexSource
+         << " and " << indexDest << " (disconnected mesh?)\n";
+    return false;
+  }
+
   copy( indexList.begin(), indexList.end(),
         std::back_inserter(listIndexVertexHolesPath) );
   d->numIndexVertexHolesPath.push_back( indexList.size() );
@@ -1765,11 +1780,12 @@ void SurfpaintTools::addSimpleShortPath(int indexSource,int indexDest)
   s3->SetMaterial(mat2);
   s3->setPalette( *pal );
   s3->setReferentialInheritance( objselect );
-
+ 
   win3D->registerObject(s3, true, 1);
   theAnatomist->registerObject(s3, 0);
   holesObject.push_back( rc_ptr<ATriangulated>( s3 ) );
   theAnatomist->releaseObject( s3 );
+  return true;
 }
 
 

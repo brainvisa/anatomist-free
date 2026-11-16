@@ -170,7 +170,7 @@ namespace anatomist
     private :
       void popAllButtonPaintToolBar();
       void clearUndoneGeodesicPath();
-      void addSimpleShortPath( int indexSource, int indexDest );
+      bool addSimpleShortPath( int indexSource, int indexDest );
       void undoSimpleShortPath();
       void redoSimpleShortPath();
       void clearUndoneHolesPaths();
