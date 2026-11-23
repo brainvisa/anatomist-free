@@ -65,6 +65,9 @@ namespace anatomist
     virtual void actionsDeclaration();
     virtual void controlsDeclaration();
     virtual void controlGroupsDeclaration();
+        /** Registers the shader modules of this module in ShaderModuleRegistry
+        (see IShaderModule). Called by init(). Default: none. */
+    virtual void shaderModulesDeclaration();
   };
 
   class ANATOMIST_API ModuleManager

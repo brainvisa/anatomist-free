@@ -30,6 +30,22 @@ out float gl_ClipDistance[MAX_CLIP_DISTANCES];
 
 uniform int u_paletteTexUnit;
 
+{Illumination Model Uniforms}
+{Effect Uniforms}
+
+{Illumination Model Functions}
+{Effect Functions}
+
+// Emits the current vertex. Every output (gl_Position, gl_ClipDistance,
+// v_color, v_normal...) is already set: the module Call snippets run here,
+// once per emitted vertex, and may change them.
+void moduleEmit()
+{
+  {Illumination Model Call}
+  {Effect Call}
+  EmitVertex();
+}
+
 void emitFull(int s, float zoneVal)
 {
   gl_Position = gl_in[s].gl_Position;
@@ -51,7 +67,7 @@ void emitFull(int s, float zoneVal)
     v_texcoord[t] = (t == u_paletteTexUnit)
                     ? vec3(zoneVal, 0.0, 0.0)
                     : gs_in[s].v_texcoord[t];
-  EmitVertex();
+  moduleEmit();
 }
 
 void emitMid(int i, int j, float zoneVal)
@@ -75,7 +91,7 @@ void emitMid(int i, int j, float zoneVal)
     v_texcoord[t] = (t == u_paletteTexUnit)
                     ? vec3(zoneVal, 0.0, 0.0)
                     : 0.5 * (gs_in[i].v_texcoord[t] + gs_in[j].v_texcoord[t]);
-  EmitVertex();
+  moduleEmit();
 }
 
 void emitCenter(float zoneVal)
@@ -100,11 +116,14 @@ void emitCenter(float zoneVal)
     v_texcoord[t] = (t == u_paletteTexUnit)
                     ? vec3(zoneVal, 0.0, 0.0)
                     : (gs_in[0].v_texcoord[t] + gs_in[1].v_texcoord[t] + gs_in[2].v_texcoord[t]) / 3.0;
-  EmitVertex();
+  moduleEmit();
 }
 
 void main()
 {
+  {Illumination Model Begin}
+  {Effect Begin}
+
   float v0 = gs_in[0].v_texcoord[u_paletteTexUnit].x;
   float v1 = gs_in[1].v_texcoord[u_paletteTexUnit].x;
   float v2 = gs_in[2].v_texcoord[u_paletteTexUnit].x;

@@ -30,28 +30,33 @@
  * knowledge of the CeCILL-B license and that you accept its terms.
  */
 
- #ifndef BLINN_PHONG_ILLUMINATION_MODEL_H
+
+#ifndef BLINN_PHONG_ILLUMINATION_MODEL_H
 #define BLINN_PHONG_ILLUMINATION_MODEL_H
 
 #include <anatomist/surface/IShaderModule.h>
 
 namespace anatomist
 {
+  /** Shader module implementing the Blinn-Phong illumination model.
+  * It provides the uniform declarations, the function implementation and the
+  * function call of the model (fragment shader only).
+  */
   class BlinnPhongIlluminationModel : public IShaderModule
   {
-    /** This class is a shader module that implements the Blinn-Phong illumination model.
-    * It provides the uniform declarations, the function implementation and the
-    * function call for the Blinn-Phong illumination model.
-    */
     public:
       BlinnPhongIlluminationModel();
 
-      ShaderModuleId id() const { return ShaderModuleId::BlinnPhong; }
+      std::string name() const override { return shadermodules::BlinnPhong; }
+      ShaderKind kind() const override { return ShaderKind::Illumination; }
+
       std::string getUniformDeclarations() const override;
       std::string getFunctionImplementation() const override;
       std::string getFunctionCall() const override;
-      void setupObjectUniforms(QOpenGLShaderProgram& program, GLComponent& obj) const override;
-      void setupSceneUniforms(QOpenGLShaderProgram& program, GLWidgetManager& scene) const  override;
+      void setupObjectUniforms( QOpenGLShaderProgram & program,
+                                GLComponent & obj ) const override;
+      void setupSceneUniforms( QOpenGLShaderProgram & program,
+                               GLWidgetManager & scene ) const override;
   };
 }
 

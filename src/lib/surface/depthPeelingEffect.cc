@@ -7,8 +7,16 @@ using namespace anatomist;
 
 DepthPeelingEffect::DepthPeelingEffect()
 {
-  _isIlluminationModel=false;
-  _name="depthPeeling";
+}
+
+std::string DepthPeelingEffect::snippet( ShaderStage stage, ShaderSlot slot ) const
+{
+  // default depth, written first in main(): paths that return before the
+  // Call slot (selection pass) still write gl_FragDepth. peeling() then
+  // overwrites it with the depth of the final color.
+  if( stage == ShaderStage::Fragment && slot == ShaderSlot::Begin )
+    return "gl_FragDepth = peelDepth(1.0);";
+  return IShaderModule::snippet( stage, slot );
 }
 
 std::string DepthPeelingEffect::getUniformDeclarations() const
@@ -30,26 +38,33 @@ layout (location = 1) out uvec2 fragKey;
 std::string DepthPeelingEffect::getFunctionImplementation() const
 {
   return R"(
-// Depth used by depth peeling. Snapped to a 2^-14 grid, so that surfaces
-// coinciding up to rounding errors get the same value, then refined by
-// opacity below the grid step: the depth test itself orders coincident
-// fragments, most opaque first. Exact in float (14 + 8 fractional bits).
-float peelDepth(float alpha)
+// Depth used by depth peeling, from a window-space depth in [0, 1]
+// (gl_FragCoord.z, or a depth computed by the shader, e.g. raymarching).
+// Snapped to a 2^-14 grid, so that surfaces coinciding up to rounding
+// errors get the same value, then refined by opacity below the grid step:
+// the depth test itself orders coincident fragments, most opaque first.
+// Exact in float (14 + 8 fractional bits).
+float peelDepthAt(float fragZ, float alpha)
 {
   const float q = 16384.0;                           // 2^14
-  float zq = floor(gl_FragCoord.z * q) / q;
+  float zq = floor(clamp(fragZ, 0.0, 1.0) * q) / q;
   float a = floor(clamp(alpha, 0.0, 1.0) * 255.0 + 0.5); // opaque -> 0
   if(u_opaqueFirst == 1)
     a = 255 - a;                                      // opaque -> 255
   return min(zq + a / (q * 256.0), 1.0);             // offset < one grid step
+}
 
-  return zq;
+float peelDepth(float alpha)
+{
+  return peelDepthAt(gl_FragCoord.z, alpha);
 }
 
 
-void peeling(vec4 color)
+// One depth peeling pass for a fragment of color 'color' at window-space
+// depth 'fragZ'.
+void peelingAt(vec4 color, float fragZ)
 {
-  float z = peelDepth(color.a);
+  float z = peelDepthAt(fragZ, color.a);
   gl_FragDepth = z;   // the depth test sorts on (depth, opacity)
 
   fragKey = uvec2(uint(u_drawIndex), uint(gl_PrimitiveID));
@@ -74,20 +89,36 @@ void peeling(vec4 color)
     }
   }
 }
+
+void peeling(vec4 color)
+{
+  peelingAt(color, gl_FragCoord.z);
+}
 )";
 }
 
 std::string DepthPeelingEffect::getFunctionCall() const
 {
-  return "peeling(color);";
+  // A template that computes its own fragment depth (raymarching) defines
+  // PEEL_DEPTH before the {Effect Call} placeholder, e.g.
+  //   #define PEEL_DEPTH rayDepth   // window-space depth in [0, 1]
+  return R"(
+#ifdef PEEL_DEPTH
+  peelingAt(color, PEEL_DEPTH);
+#else
+  peeling(color);
+#endif
+)";
 }
 
 
-void DepthPeelingEffect::setupObjectUniforms(QOpenGLShaderProgram& program, GLComponent& obj) const
+void DepthPeelingEffect::setupObjectUniforms( QOpenGLShaderProgram & /*program*/,
+                                              GLComponent & /*obj*/ ) const
 {
 }
 
-void DepthPeelingEffect::setupSceneUniforms(QOpenGLShaderProgram& program, GLWidgetManager& scene) const
+void DepthPeelingEffect::setupSceneUniforms( QOpenGLShaderProgram & program,
+                                             GLWidgetManager & scene ) const
 {
   int nbLayerLocation = program.uniformLocation("u_layer");
   program.setUniformValue(nbLayerLocation, scene.currentLayer());
@@ -101,4 +132,3 @@ void DepthPeelingEffect::setupSceneUniforms(QOpenGLShaderProgram& program, GLWid
   int opaqueFirstLocation = program.uniformLocation("u_opaqueFirst");
   program.setUniformValue(opaqueFirstLocation, scene.depthPeelingOpaqueFirst() ? 1 : 0);
 }
-

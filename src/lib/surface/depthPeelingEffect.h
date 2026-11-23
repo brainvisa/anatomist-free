@@ -30,6 +30,7 @@
  * knowledge of the CeCILL-B license and that you accept its terms.
  */
 
+
 #ifndef DEPTH_PEELING_EFFECT_H
 #define DEPTH_PEELING_EFFECT_H
 
@@ -37,23 +38,32 @@
 
 namespace anatomist
 {
+  /** Shader module implementing one pass of depth peeling.
+  *
+  * It runs last (EffectPhase::Output), since it decides on the final
+  * fragment alpha. Its Begin snippet writes a default depth, so that every
+  * path of main() writes gl_FragDepth, including early returns (selection
+  * pass); its Call snippet overwrites it with the depth of the final color.
+  */
   class DepthPeelingEffect : public IShaderModule
   {
-    /** This class is a shader module that implements the depth peeling effect.
-    * It provides the uniform declarations, the function implementation and the
-    * function call for a pass of depth peeling effect.
-    */
     public:
       DepthPeelingEffect();
-      ShaderModuleId id() const { return ShaderModuleId::DepthPeeling; }
+
+      std::string name() const override { return shadermodules::DepthPeeling; }
+      ShaderKind kind() const override { return ShaderKind::Effect; }
+      EffectPhase phase() const override { return EffectPhase::Output; }
+
+      std::string snippet( ShaderStage stage, ShaderSlot slot ) const override;
+
       std::string getUniformDeclarations() const override;
       std::string getFunctionImplementation() const override;
       std::string getFunctionCall() const override;
-      void setupObjectUniforms(QOpenGLShaderProgram& program, GLComponent& obj) const override;
-      void setupSceneUniforms(QOpenGLShaderProgram& program, GLWidgetManager& scene) const override;
-
+      void setupObjectUniforms( QOpenGLShaderProgram & program,
+                                GLComponent & obj ) const override;
+      void setupSceneUniforms( QOpenGLShaderProgram & program,
+                               GLWidgetManager & scene ) const override;
   };
 }
-
 
 #endif // DEPTH_PEELING_EFFECT_H

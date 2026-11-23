@@ -59,6 +59,7 @@ void Module::init()
 {
   objectsDeclaration() ;
   objectPropertiesDeclaration() ;
+  shaderModulesDeclaration() ;
   viewsDeclaration() ;
   actionsDeclaration() ;
   controlsDeclaration() ;
@@ -69,6 +70,9 @@ void Module::objectsDeclaration()
 {}
 
 void Module::objectPropertiesDeclaration() 
+{}
+
+void Module::shaderModulesDeclaration()
 {}
 
 void Module::viewsDeclaration()

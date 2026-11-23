@@ -3,7 +3,7 @@
 
 /**
 * \file shaderTypes.h
-* \brief Identifiers shared by the shader pipeline.
+* \brief Types and names shared by the shader pipeline.
 *
 * This header has no dependency, so that it can be included anywhere
 * (GLComponent, shader modules, RenderContext) at no cost.
@@ -12,20 +12,83 @@
 namespace anatomist
 {
   /**
-  * \enum ShaderModuleId
-  * \brief Identifies a shader module (IShaderModule).
+  * \brief Names of the shader modules provided by Anatomist itself.
   *
   * \details
-  * Each module class returns its own value from IShaderModule::id().
-  * To add a module:
-  * - add a value here,
-  * - implement \c id() in the module class,
-  * - register the module in ShaderModuleRegistry.
+  * Modules are identified by name, so that plugins can add their own
+  * without modifying Anatomist. Names follow the "<owner>.<module>"
+  * convention: Anatomist modules start with "anatomist.", plugin modules
+  * with the plugin name (e.g. "monplugin.contour").
+  *
+  * Use these constants rather than the strings, to catch typos at
+  * compile time.
   */
-  enum class ShaderModuleId
+  namespace shadermodules
   {
-    BlinnPhong,   ///< Blinn-Phong illumination model
-    DepthPeeling  ///< Depth peeling effect, added by RenderContext when enabled in the window
+    constexpr const char * BlinnPhong   = "anatomist.blinnPhong";
+    constexpr const char * DepthPeeling = "anatomist.depthPeeling";
+  }
+
+  /**
+  * \enum ShaderKind
+  * \brief Role of a shader module in a program.
+  */
+  enum class ShaderKind
+  {
+    Illumination, ///< lighting model; at most one per program
+    Effect        ///< cumulative; effects run in EffectPhase order
+  };
+
+  /**
+  * \enum ShaderStage
+  * \brief Shader stage a module snippet is inserted into.
+  */
+  enum class ShaderStage
+  {
+    Vertex,
+    Geometry,
+    Fragment
+  };
+
+  /**
+  * \enum ShaderSlot
+  * \brief Place of a module snippet in a shader template.
+  *
+  * \details
+  * Each slot matches two placeholders in the templates:
+  * \c {Illumination Model <Slot>} and \c {Effect <Slot>}.
+  * - Uniforms: declarations (uniforms, outputs, defines), at file scope,
+  * - Functions: function definitions, at file scope,
+  * - Begin: code run first in main(), before any early return,
+  * - Call: code applying the module, in main().
+  */
+  enum class ShaderSlot
+  {
+    Uniforms,
+    Functions,
+    Begin,
+    Call
+  };
+
+  /**
+  * \enum EffectPhase
+  * \brief Coarse ordering of effects inside main().
+  *
+  * \details
+  * Effects are sorted by phase, then by name. Effects of different phases
+  * are therefore always applied in a meaningful order, whatever the order
+  * in which plugins were loaded; the name only breaks ties, so that the
+  * generated code (and the program cache key) is always the same.
+  *
+  * Output is reserved to Anatomist (depth peeling): it must see the final
+  * fragment color.
+  */
+  enum class EffectPhase
+  {
+    Discard    = 100, ///< removes fragments (clipping, masks)
+    Color      = 200, ///< changes the color (contour, toon...)
+    Atmosphere = 300, ///< depends on depth or scene (fog...)
+    Output     = 900  ///< reserved: must run last (depth peeling)
   };
 
   /**

@@ -213,8 +213,31 @@ namespace anatomist
     virtual const AObjectPalette* glPalette( unsigned tex = 0 ) const;
 
     // shaders functions 
-    const std::set<ShaderModuleId> & shaderModules() const { return _shaderModules; }
+    /// names of the shader modules of the object (see ShaderModuleRegistry)
+    const std::set<std::string> & shaderModules() const { return _shaderModules; }
     virtual RenderPipeline renderPipeline() const { return RenderPipeline::Surface; }
+    void setShaderModules( const std::set<std::string> & modules );
+    void addShaderModule( const std::string & name );
+    void removeShaderModule( const std::string & name );
+
+    /** Value of a shader module parameter for this object (see
+        ShaderParameter): the value set by setShaderParameter(), or else the
+        default value declared by the module. Empty if the module or the
+        parameter is unknown. */
+    std::vector<float> shaderParameter( const std::string & module,
+                                        const std::string & parameter ) const;
+    /** Sets the value of a shader module parameter for this object (one
+        float per component). Takes effect at the next repaint: no shader
+        recompilation. */
+    void setShaderParameter( const std::string & module,
+                             const std::string & parameter,
+                             const std::vector<float> & value );
+    /// Forgets the value set for a parameter: the default is used again.
+    void resetShaderParameter( const std::string & module,
+                               const std::string & parameter );
+    /// Values set on this object: module name -> parameter name -> value.
+    const std::map<std::string, std::map<std::string, std::vector<float> > > &
+      shaderParameters() const { return _shaderParameters; }
 
     virtual bool useDepthPeeling() const { return _useDepthPeeling; }
     virtual std::string glVertexShaderTemplate() const   { return "main.vs.glsl"; }
@@ -400,7 +423,8 @@ namespace anatomist
 
   protected:
     void glAddTextures( unsigned ntex = 1 );
-    std::set<ShaderModuleId> _shaderModules;
+    std::set<std::string> _shaderModules; 
+    std::map<std::string, std::map<std::string, std::vector<float>>> _shaderParameters;
 
   private:
     struct Private;

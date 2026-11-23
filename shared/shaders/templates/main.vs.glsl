@@ -18,8 +18,17 @@ out VertexData {
 
 out float gl_ClipDistance[2 + MAX_OBJECT_CLIP_PLANES]; 
 
+{Illumination Model Uniforms}
+{Effect Uniforms}
+
+{Illumination Model Functions}
+{Effect Functions}
+
 void main()
 {
+    {Illumination Model Begin}
+    {Effect Begin}
+
     gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
     v_eyeVertexPosition = gl_ModelViewMatrix * gl_Vertex;
     v_directionLight = normalize(gl_LightSource[0].position.xyz);
@@ -37,6 +46,10 @@ void main()
     v_texcoord[6] = (gl_TextureMatrix[6] * gl_MultiTexCoord6).xyz;
     v_texcoord[7] = (gl_TextureMatrix[7] * gl_MultiTexCoord7).xyz;
 
+    // modules may change the outputs above (position, normal, color...)
+    {Illumination Model Call}
+    {Effect Call}
+
     gl_ClipDistance[0] = (u_activeClipPlanes >= 1) ? dot(u_clipPlane0, v_eyeVertexPosition) : 1.0;
     gl_ClipDistance[1] = (u_activeClipPlanes >= 2) ? dot(u_clipPlane1, v_eyeVertexPosition) : 1.0;
     
@@ -44,5 +57,4 @@ void main()
     {
         gl_ClipDistance[2 + i] = (i < u_nbObjectClipPlanes) ? dot(u_objectClipPlanes[i], v_eyeVertexPosition) : 1.0;
     }
-   
 }

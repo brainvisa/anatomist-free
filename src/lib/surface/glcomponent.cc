@@ -41,6 +41,7 @@
 #include <anatomist/application/Anatomist.h>
 #include <anatomist/application/globalConfig.h>
 #include <anatomist/object/Object.h>
+#include <anatomist/surface/shaderModuleRegistry.h>
 #include <anatomist/color/colortraits.h>
 #include <anatomist/primitive/primitive.h>
 #include <aims/rgb/rgb.h>
@@ -299,7 +300,7 @@ GLComponent::GLComponent() : d( new GLComponent::Private ), _useDepthPeeling(fal
   unsigned	i;
   for( i=0; i<glNOPART; ++i )
     d->changed[i] = true;
-  _shaderModules = { ShaderModuleId::BlinnPhong };
+  _shaderModules = { shadermodules::BlinnPhong };
 }
 
 
@@ -2450,3 +2451,65 @@ std::string GLComponent::glGeometryShaderTemplate() const
   return d->geomshader ? "main.gs.glsl" : "";
 }
 
+void GLComponent::setShaderModules( const std::set<std::string> & modules )
+{
+  _shaderModules = modules;
+  glSetChanged( glMATERIAL );
+}
+
+void GLComponent::addShaderModule( const std::string & name )
+{
+  if( _shaderModules.insert( name ).second )
+    glSetChanged( glMATERIAL );
+}
+
+void GLComponent::removeShaderModule( const std::string & name )
+{
+  if( _shaderModules.erase( name ) )
+    glSetChanged( glMATERIAL );
+}
+
+std::vector<float> GLComponent::shaderParameter( const std::string & module,
+                                                 const std::string & parameter ) const
+{
+  auto im = _shaderParameters.find( module );
+  if( im != _shaderParameters.end() )
+  {
+    auto ip = im->second.find( parameter );
+    if( ip != im->second.end() )
+      return ip->second;
+  }
+ 
+  // not set on this object: default declared by the module
+  carto::rc_ptr<IShaderModule> mod = ShaderModuleRegistry::module( module );
+  if( !mod.isNull() )
+    for( const ShaderParameter & p : mod->parameters() )
+      if( p.name == parameter )
+        return p.defaultValue;
+ 
+  return std::vector<float>();
+}
+ 
+ 
+void GLComponent::setShaderParameter( const std::string & module,
+                                      const std::string & parameter,
+                                      const std::vector<float> & value )
+{
+  _shaderParameters[ module ][ parameter ] = value;
+  glSetChanged( glMATERIAL );
+}
+ 
+ 
+void GLComponent::resetShaderParameter( const std::string & module,
+                                        const std::string & parameter )
+{
+  auto im = _shaderParameters.find( module );
+  if( im == _shaderParameters.end() )
+    return;
+  if( im->second.erase( parameter ) )
+  {
+    if( im->second.empty() )
+      _shaderParameters.erase( im );
+    glSetChanged( glMATERIAL );
+  }
+}

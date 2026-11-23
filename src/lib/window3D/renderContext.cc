@@ -102,6 +102,7 @@ bool RenderContext::renderScene( const std::list<carto::shared_ptr<AObject>> & o
 
   if(mode == RenderMode::Full)
   {
+    d->drawIndex = 0; // depth peeling tie-break keys restart with each full render
     d->permanentPrimitives.clear();
     d->temporaryPrimitives.clear();
     
@@ -237,6 +238,12 @@ bool RenderContext::renderObject( DrawableGroups & drawables, RenderMode mode,
 
     switchShaderProgram( program );
     auto shaderModules = ShaderModuleRegistry::resolve( key.modules );
+    // GLSceneUniforms and GLObjectUniforms also set the generic uniforms
+    // (textures, clip planes, draw index...), whatever their module. An
+    // object without any module (e.g. a plugin program that only uses its
+    // own templates) must still get them: use one null module.
+    if( shaderModules.empty() )
+      shaderModules.push_back( carto::rc_ptr<IShaderModule>() );
     bool sceneUniformsPushed = false;
 
     for( const auto & obj : objects )
@@ -253,18 +260,17 @@ bool RenderContext::renderObject( DrawableGroups & drawables, RenderMode mode,
             new GLSceneUniforms( module, d->currentProgram, d->glwman ) ) );
         sceneUniformsPushed = true;
       }
+      // submission order index, used as tie-break key by depth peeling: it
+      // must grow with drawing order. Temporary objects are drawn after the
+      // permanent ones, and may be re-rendered alone (TemporaryOnly), so they
+      // get indices above every permanent object.
+      ++d->drawIndex;
+      unsigned drawIndex = d->drawIndex
+        + ( mode == RenderMode::TemporaryOnly ? 0x40000000u : 0u );
       for( const auto & module : shaderModules )
-        // submission order index, used as tie-break key by depth peeling: it
-        // must grow with drawing order. Temporary objects are drawn after the
-        // permanent ones, and may be re-rendered alone (TemporaryOnly), so they
-        // get indices above every permanent object.
-        ++d->drawIndex;
-        unsigned drawIndex = d->drawIndex
-          + ( mode == RenderMode::TemporaryOnly ? 0x40000000u : 0u );
-        for( const auto & module : shaderModules )
-          d->currentPrimitives->push_back( carto::rc_ptr<GLItem>(
-            new GLObjectUniforms( module, d->currentProgram, obj.get(),
-                                  d->objectClipPlanes, drawIndex ) ) );
+        d->currentPrimitives->push_back( carto::rc_ptr<GLItem>(
+          new GLObjectUniforms( module, d->currentProgram, obj.get(),
+                                d->objectClipPlanes, drawIndex ) ) );
 
       success |= updateObject( obj, 0, selectmode );
     }
@@ -279,7 +285,7 @@ ShaderProgramKey RenderContext::programKey( GLComponent * glObj ) const
   key.pipeline = glObj->renderPipeline();
   key.modules = glObj->shaderModules();
   if( d->glwman->useDepthPeeling() )
-    key.modules.insert( ShaderModuleId::DepthPeeling ); // context decision
+    key.modules.insert( shadermodules::DepthPeeling ); // window decision
   key.vertexTemplate   = glObj->glVertexShaderTemplate();
   key.fragmentTemplate = glObj->glFragmentShaderTemplate();
   key.geometryTemplate = glObj->glGeometryShaderTemplate();

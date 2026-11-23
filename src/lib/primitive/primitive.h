@@ -237,6 +237,8 @@ namespace anatomist
     virtual void updateTextureUniforms(const UniformsLocations& locations,TexturesData& data, const unsigned maxSampler) const;
   private:
     void updateObjectClipUniforms() const;
+    /// sets the uniforms of the parameters declared by the module
+    void updateParameterUniforms() const;
     carto::rc_ptr<IShaderModule> _module;
     carto::rc_ptr<QOpenGLShaderProgram> _shader;
     AObject* _obj;

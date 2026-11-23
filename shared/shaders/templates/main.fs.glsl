@@ -233,11 +233,12 @@ vec4 basicColor()
 
 void main()
 {
+  // first: code that must run on every path (e.g. default depth of depth peeling)
+  {Illumination Model Begin}
+  {Effect Begin}
+
   if(u_isSelectionPass)
   {
-    #ifdef DEPTH_PEELING
-      gl_FragDepth = peelDepth(1.0);
-    #endif
     /* In selection pass, we want to output the color as is, without any lighting or texture effect, 
     to be able to retrieve the object ID from the color.*/
     fragColor = vec4(v_color.rgb, 1.0);

@@ -261,8 +261,8 @@ namespace anatomist
       * \details
       * The key contains:
       * - the rendering pipeline of the object (surface or volume),
-      * - the shader modules declared by the object, plus
-      *   ShaderModuleId::DepthPeeling when depth peeling is enabled in the
+      * - the names of the shader modules declared by the object, plus
+      *   shadermodules::DepthPeeling when depth peeling is enabled in the
       *   window (a window decision, not an object one),
       * - the vertex, fragment and geometry shader templates of the object.
       *

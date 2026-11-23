@@ -6,8 +6,6 @@ using namespace anatomist;
 
 BlinnPhongIlluminationModel::BlinnPhongIlluminationModel()
 {
-  _isIlluminationModel=true;
-  _name="BlinnPhong";
 }
 
 std::string BlinnPhongIlluminationModel::getUniformDeclarations() const 

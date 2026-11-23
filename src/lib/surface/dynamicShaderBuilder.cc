@@ -1,267 +1,429 @@
+/* This software and supporting documentation are distributed by
+ *     CEA/NeuroSpin, Batiment 145,
+ *     91191 Gif-sur-Yvette cedex
+ *     France
+ *
+ * This software is governed by the CeCILL-B license under
+ * French law and abiding by the rules of distribution of free software.
+ * You can  use, modify and/or redistribute the software under the
+ * terms of the CeCILL-B license as circulated by CEA, CNRS
+ * and INRIA at the following URL "http://www.cecill.info".
+ *
+ * As a counterpart to the access to the source code and  rights to copy,
+ * modify and redistribute granted by the license, users are provided only
+ * with a limited warranty  and the software's author,  the holder of the
+ * economic rights,  and the successive licensors  have only  limited
+ * liability.
+ *
+ * In this respect, the user's attention is drawn to the risks associated
+ * with loading,  using,  modifying and/or developing or reproducing the
+ * software by the user in light of its specific status of free software,
+ * that may mean  that it is complicated to manipulate,  and  that  also
+ * therefore means  that it is reserved for developers  and  experienced
+ * professionals having in-depth computer knowledge. Users are therefore
+ * encouraged to load and test the software's suitability as regards their
+ * requirements in conditions enabling the security of their systems and/or
+ * data to be ensured and,  more generally, to use and operate it in the
+ * same conditions as regards security.
+ *
+ * The fact that you are presently reading this means that you have had
+ * knowledge of the CeCILL-B license and that you accept its terms.
+ */
+
+
 #include <QFile>
+#include <QFileInfo>
 #include <QTextStream>
 #include <QString>
-#include <cstring>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <string>
 #include <iostream>
-#include <memory>
-#include <regex>
 #include <list>
-#include <anatomist/config/version.h> 
+#include <vector>
+#include <anatomist/config/version.h>
 
 #include <anatomist/surface/dynamicShaderBuilder.h>
 #include <cartobase/config/paths.h>
-#include <anatomist/surface/blinnPhongIlluminationModel.h>
-#include <anatomist/surface/depthPeelingEffect.h>
 
 using namespace anatomist;
+using namespace std;
 
-dynamicShaderBuilder::dynamicShaderBuilder(): m_anatomistVersion(
-  std::to_string(ANATOMIST_VERSION_MAJOR) + "." +
-  std::to_string(ANATOMIST_VERSION_MINOR)
-)
+
+namespace
+{
+  /// Replaces every occurrence of \p from in \p s by \p to.
+  void replaceAll( string & s, const string & from, const string & to )
+  {
+    if( from.empty() )
+      return;
+    size_t pos = 0;
+    while( ( pos = s.find( from, pos ) ) != string::npos )
+    {
+      s.replace( pos, from.size(), to );
+      pos += to.size();
+    }
+  }
+
+  /// Position of the first character that is neither blank nor in a comment.
+  size_t firstCodePosition( const string & s )
+  {
+    size_t i = 0, n = s.size();
+    while( i < n )
+    {
+      if( isspace( static_cast<unsigned char>( s[i] ) ) )
+        ++i;
+      else if( s.compare( i, 2, "//" ) == 0 )
+      {
+        size_t e = s.find( '\n', i );
+        i = ( e == string::npos ) ? n : e + 1;
+      }
+      else if( s.compare( i, 2, "/*" ) == 0 )
+      {
+        size_t e = s.find( "*/", i + 2 );
+        i = ( e == string::npos ) ? n : e + 2;
+      }
+      else
+        break;
+    }
+    return i;
+  }
+
+  /** GLSL version declared by a shader source (its #version directive,
+      which may only be preceded by blanks and comments), or 0 if none. */
+  int declaredGLSLVersion( const string & source )
+  {
+    size_t i = firstCodePosition( source );
+    if( source.compare( i, 8, "#version" ) != 0 )
+      return 0;
+    return atoi( source.c_str() + i + 8 );  // atoi skips the blanks
+  }
+
+  const char * slotName( ShaderSlot slot )
+  {
+    switch( slot )
+    {
+      case ShaderSlot::Uniforms:  return "Uniforms";
+      case ShaderSlot::Functions: return "Functions";
+      case ShaderSlot::Begin:     return "Begin";
+      case ShaderSlot::Call:      return "Call";
+    }
+    return "";
+  }
+
+  const char * stageName( ShaderStage stage )
+  {
+    switch( stage )
+    {
+      case ShaderStage::Vertex:   return "Vertex";
+      case ShaderStage::Geometry: return "Geometry";
+      case ShaderStage::Fragment: return "Fragment";
+    }
+    return "";
+  }
+
+  const ShaderSlot allSlots[] = { ShaderSlot::Uniforms, ShaderSlot::Functions,
+                                  ShaderSlot::Begin, ShaderSlot::Call };
+}
+
+
+dynamicShaderBuilder::dynamicShaderBuilder()
+  : m_GLSLversion( 420 ),
+    m_anatomistVersion( to_string( ANATOMIST_VERSION_MAJOR ) + "."
+                        + to_string( ANATOMIST_VERSION_MINOR ) )
 {
 }
 
-void dynamicShaderBuilder::setGLSLVersion(int version) 
+
+void dynamicShaderBuilder::setGLSLVersion( int version )
 {
   m_GLSLversion = version;
 }
 
-void dynamicShaderBuilder::setBaseTemplate(const std::string &templateSource)
-{
-  m_baseShaderTemplate = templateSource;
-}
 
-
-void dynamicShaderBuilder::setIlluminationModel(carto::rc_ptr<IShaderModule>  model)
+void dynamicShaderBuilder::setIlluminationModel( carto::rc_ptr<IShaderModule> model )
 {
   m_illuminationModel = model;
 }
 
-void dynamicShaderBuilder::addEffect(carto::rc_ptr<IShaderModule> effect)
+
+void dynamicShaderBuilder::addEffect( carto::rc_ptr<IShaderModule> effect )
 {
-  m_effects.push_back(effect);
+  m_effects.push_back( effect );
 }
 
-std::string dynamicShaderBuilder::readShaderFile(const std::string &filePath)
-{
-  QFile file(QString::fromStdString(filePath));
-  if (!file.exists()) {
-    std::cout << "Fichier introuvable:" << filePath<< std::endl;
-  }
 
-  if(!file.open(QIODevice::ReadOnly | QIODevice::Text))
-  {
-    std::cerr << "Error: Could not open shader file : " << filePath << std::endl;
-  }
-
-  QTextStream in(&file);
-  std::string shaderSource = "#version " + std::to_string(m_GLSLversion) + " compatibility" + '\n';
-  shaderSource += in.readAll().toStdString();
-  file.close();
-
-  return shaderSource;
-}
-
-std::string dynamicShaderBuilder::generateShaderSource() const
-{
-  std::string shaderSource = m_baseShaderTemplate;
-  
-  // Replace the illumination model
-  std::string illuminationModelUniforms;
-  std::string illuminationModelFunctions;
-  std::string illuminationModelCall;
-
-  if(!m_illuminationModel)
-  {
-    illuminationModelUniforms = "\n";
-    illuminationModelFunctions = "\n";
-    illuminationModelCall = "\n";
-  }
-  else
-  {
-    // Uniforms
-    illuminationModelUniforms = m_illuminationModel->getUniformDeclarations() + "\n";
-    // Functions
-    illuminationModelFunctions = m_illuminationModel->getFunctionImplementation() + "\n";
-    // Calling function
-    illuminationModelCall = m_illuminationModel->getFunctionCall() + "\n";
-  }
-
-  shaderSource = std::regex_replace(
-    shaderSource,
-    std::regex("\\{Illumination Model Uniforms\\}"),
-    illuminationModelUniforms
-  );
-
-  shaderSource = std::regex_replace(
-    shaderSource,
-    std::regex("\\{Illumination Model Functions\\}"),
-    illuminationModelFunctions
-  );
-
-  shaderSource = std::regex_replace(
-    shaderSource,
-    std::regex("\\{Illumination Model Call\\}"),
-    illuminationModelCall
-  );
-
-  // Replace the effects
-  std::string effectUniforms;
-  std::string effectFunctions;
-  std::string effectCalls;
-
-  if(m_effects.empty())
-  {
-    effectUniforms = "\n";
-    effectFunctions = "\n";
-    effectCalls = "\n";
-  }
-  else
-  {
-    for(const auto &effect : m_effects)
-    {
-      // Uniforms
-      effectUniforms += effect->getUniformDeclarations() + "\n";
-      // Functions
-      effectFunctions += effect->getFunctionImplementation() + "\n";
-      // Calling function
-      effectCalls += effect->getFunctionCall() + "\n";
-    }
-  }
-
-
-  shaderSource = std::regex_replace(
-    shaderSource,
-    std::regex("\\{Effect Uniforms\\}"),
-    effectUniforms
-  );
-
-  shaderSource = std::regex_replace(
-    shaderSource,
-    std::regex("\\{Effect Functions\\}"),
-    effectFunctions
-  );
-
-  shaderSource = std::regex_replace(
-    shaderSource,
-    std::regex("\\{Effect Call\\}"),
-    effectCalls
-  );
-
-  return shaderSource;
-}
-
-carto::rc_ptr<QOpenGLShaderProgram> dynamicShaderBuilder::initShader(const std::vector<carto::rc_ptr<IShaderModule> > & shaderModules, std::string vsTemplate, std::string fsTemplate, std::string gsTemplate)
+bool dynamicShaderBuilder::setModules(
+  const vector<carto::rc_ptr<IShaderModule> > & shaderModules )
 {
   resetBuildState();
-  carto::rc_ptr<QOpenGLShaderProgram> program(new QOpenGLShaderProgram());
-  std::string baseTemplate, vertexSource, fragmentSource, geometrySource;
-  std::list<std::string> path =  carto::Paths::findResourceFiles("shaders/templates", "anatomist", m_anatomistVersion);
-  if (path.empty()) {
-    std::cerr << "Error : No template shader found in shaders/templates." << std::endl;
-    return carto::rc_ptr<QOpenGLShaderProgram>();
-  }
 
-  program->create();
-  this->setGLSLVersion(420);
-
-  // vertex shader
-  baseTemplate =  readShaderFile(path.front()+"/"+vsTemplate);
-  this->setBaseTemplate(baseTemplate);
-  vertexSource = this->generateShaderSource();
-  if(!program->addShaderFromSourceCode(QOpenGLShader::Vertex, QString::fromStdString(vertexSource)))
+  for( const auto & module : shaderModules )
   {
-    std::cout << "Vertex shader error : " << program->log().toStdString() << std::endl;
-  }
-  // fragment shader
-  baseTemplate = readShaderFile(path.front()+"/"+fsTemplate);
-  this->setBaseTemplate(baseTemplate);
-  bool hasIlluminationModel = false;
-  for(size_t i=0; i<shaderModules.size(); ++i)
-  {
-    if(shaderModules[i]->isIlluminationModel())
+    if( module.isNull() )
+      continue;
+    if( module->isIlluminationModel() )
     {
-      if(hasIlluminationModel)
+      if( !m_illuminationModel.isNull() )
       {
-        std::cerr << "Error : Multiple illumination models found in shader modules." << std::endl;
-        return carto::rc_ptr<QOpenGLShaderProgram>();
+        cerr << "Shader build error: several illumination models: "
+             << m_illuminationModel->name() << " and " << module->name()
+             << endl;
+        return false;
       }
-      hasIlluminationModel = true;
-      this->setIlluminationModel(shaderModules[i]);
+      m_illuminationModel = module;
     }
     else
-    {
-      this->addEffect(shaderModules[i]);
-    }
-
-  } 
-  fragmentSource = this->generateShaderSource();
-  if(!program->addShaderFromSourceCode(QOpenGLShader::Fragment, QString::fromStdString(fragmentSource)))
-  {
-    std::cerr << "Fragment shader error : " << program->log().toStdString() << std::endl;
+      m_effects.push_back( module );
   }
 
-  // Geometry shader (optional) 
-  if(!gsTemplate.empty())
+  // effects: phase order, then name order, so that the generated code
+  // never depends on the order in which plugins registered their modules
+  stable_sort( m_effects.begin(), m_effects.end(),
+               []( const carto::rc_ptr<IShaderModule> & a,
+                   const carto::rc_ptr<IShaderModule> & b )
+               {
+                 if( a->phase() != b->phase() )
+                   return static_cast<int>( a->phase() )
+                     < static_cast<int>( b->phase() );
+                 return a->name() < b->name();
+               } );
+  return true;
+}
+
+
+string dynamicShaderBuilder::readShaderFile( const string & fileName ) const
+{
+  string filePath;
+
+  if( QFileInfo( QString::fromStdString( fileName ) ).isAbsolute() )
+    filePath = fileName;
+  else
   {
-    baseTemplate = readShaderFile(path.front()+"/"+gsTemplate);
-    this->setBaseTemplate(baseTemplate);
-    geometrySource = this->generateShaderSource();
-    if(!program->addShaderFromSourceCode(QOpenGLShader::Geometry, QString::fromStdString(geometrySource)))
+    // every templates directory (Anatomist, then plugins), in search order
+    list<string> dirs = carto::Paths::findResourceFiles(
+      "shaders/templates", "anatomist", m_anatomistVersion );
+    for( const string & dir : dirs )
     {
-      std::cout << "Geometry shader error : " << program->log().toStdString() << std::endl;
+      string candidate = dir + "/" + fileName;
+      if( QFile::exists( QString::fromStdString( candidate ) ) )
+      {
+        filePath = candidate;
+        break;
+      }
+    }
+    if( filePath.empty() )
+    {
+      cerr << "Shader build error: template " << fileName
+           << " not found in shaders/templates" << endl;
+      return string();
     }
   }
-  
+
+  QFile file( QString::fromStdString( filePath ) );
+  if( !file.open( QIODevice::ReadOnly | QIODevice::Text ) )
+  {
+    cerr << "Shader build error: could not open shader file " << filePath
+         << endl;
+    return string();
+  }
+
+  QTextStream in( &file );
+  string content = in.readAll().toStdString();
+
+  // a file that declares its own version keeps it (e.g. a plugin program
+  // written for another GLSL version): adding ours would make two
+  // #version directives, which does not compile
+  int version = declaredGLSLVersion( content );
+  if( version != 0 )
+  {
+    // the depth peeling snippets need explicit output locations,
+    // unsigned samplers and gl_PrimitiveID in the fragment shader
+    if( version < 330 && content.find( "{Effect" ) != string::npos )
+      cerr << "Shader warning: " << filePath << " declares #version "
+           << version << ", but module snippets (depth peeling) need 330 "
+           << "or more" << endl;
+    return content;
+  }
+
+  return "#version " + to_string( m_GLSLversion ) + " compatibility\n"
+    + content;
+}
+
+
+namespace
+{
+  /** Code of a module for a stage and a slot. In the Uniforms slot, the
+      uniforms of the module parameters are declared first, in every stage
+      where the module has code (a module without any code in a stage, e.g.
+      a module that only sets the uniforms of a plugin's own templates,
+      gets no declaration there). */
+  string moduleCode( const IShaderModule & module, ShaderStage stage,
+                     ShaderSlot slot )
+  {
+    string code = module.snippet( stage, slot );
+    if( slot != ShaderSlot::Uniforms )
+      return code;
+
+    vector<ShaderParameter> params = module.parameters();
+    if( params.empty() )
+      return code;
+
+    bool usedInStage = !code.empty();
+    for( ShaderSlot s : allSlots )
+      if( !usedInStage && s != ShaderSlot::Uniforms )
+        usedInStage = !module.snippet( stage, s ).empty();
+    if( !usedInStage )
+      return code;
+
+    string decl;
+    for( const ShaderParameter & p : params )
+      decl += string( "uniform " ) + ShaderParameter::glslType( p.type ) + " "
+        + ShaderParameter::uniformName( module.name(), p.name ) + ";\n";
+    return decl + code;
+  }
+}
+
+
+string dynamicShaderBuilder::generateShaderSource( const string & templateSource,
+                                                   ShaderStage stage ) const
+{
+  string shaderSource = templateSource;
+
+  for( ShaderSlot slot : allSlots )
+  {
+    // illumination model
+    string illumination;
+    if( !m_illuminationModel.isNull() )
+      illumination = moduleCode( *m_illuminationModel, stage, slot );
+    replaceAll( shaderSource,
+                string( "{Illumination Model " ) + slotName( slot ) + "}",
+                illumination + "\n" );
+
+    // effects, already sorted
+    string effects;
+    for( const auto & effect : m_effects )
+    {
+      string code = moduleCode( *effect, stage, slot );
+      if( !code.empty() )
+        effects += "// --- " + effect->name() + "\n" + code + "\n";
+    }
+    replaceAll( shaderSource,
+                string( "{Effect " ) + slotName( slot ) + "}",
+                effects + "\n" );
+  }
+
+  return shaderSource;
+}
+
+
+string dynamicShaderBuilder::moduleList() const
+{
+  string list;
+  if( !m_illuminationModel.isNull() )
+    list = m_illuminationModel->name();
+  for( const auto & effect : m_effects )
+    list += ( list.empty() ? "" : ", " ) + effect->name();
+  return list.empty() ? string( "(none)" ) : list;
+}
+
+
+bool dynamicShaderBuilder::addStage( QOpenGLShaderProgram & program,
+                                     QOpenGLShader::ShaderType type,
+                                     const string & templateName,
+                                     ShaderStage stage )
+{
+  string templateSource = readShaderFile( templateName );
+  if( templateSource.empty() )
+    return false;
+
+  string source = generateShaderSource( templateSource, stage );
+  if( !program.addShaderFromSourceCode( type, QString::fromStdString( source ) ) )
+  {
+    cerr << stageName( stage ) << " shader error in " << templateName
+         << ", modules: " << moduleList() << "\n"
+         << program.log().toStdString() << endl;
+    return false;
+  }
+  return true;
+}
+
+
+carto::rc_ptr<QOpenGLShaderProgram> dynamicShaderBuilder::initShader(
+  const vector<carto::rc_ptr<IShaderModule> > & shaderModules,
+  const string & vsTemplate, const string & fsTemplate,
+  const string & gsTemplate )
+{
+  // modules first: every stage, including the vertex shader, gets them
+  if( !setModules( shaderModules ) )
+    return carto::rc_ptr<QOpenGLShaderProgram>();
+
+  carto::rc_ptr<QOpenGLShaderProgram> program( new QOpenGLShaderProgram() );
+  program->create();
+
+  if( !addStage( *program, QOpenGLShader::Vertex, vsTemplate,
+                 ShaderStage::Vertex ) )
+    return carto::rc_ptr<QOpenGLShaderProgram>();
+
+  if( !gsTemplate.empty()
+      && !addStage( *program, QOpenGLShader::Geometry, gsTemplate,
+                    ShaderStage::Geometry ) )
+    return carto::rc_ptr<QOpenGLShaderProgram>();
+
+  if( !addStage( *program, QOpenGLShader::Fragment, fsTemplate,
+                 ShaderStage::Fragment ) )
+    return carto::rc_ptr<QOpenGLShaderProgram>();
 
   if( !program->link() )
   {
-    std::cerr << "Shader linkage error : " << program->log().toStdString() << std::endl;
+    cerr << "Shader link error (" << vsTemplate << ", " << fsTemplate
+         << ( gsTemplate.empty() ? "" : ", " + gsTemplate )
+         << "), modules: " << moduleList() << "\n"
+         << program->log().toStdString() << endl;
     return carto::rc_ptr<QOpenGLShaderProgram>();
   }
 
   return program;
 }
+
 
 carto::rc_ptr<QOpenGLShaderProgram> dynamicShaderBuilder::initBlendingShader()
 {
-  carto::rc_ptr<QOpenGLShaderProgram> program(new QOpenGLShaderProgram());
-  std::string vertexSource, fragmentSource;
-  
-  std::list<std::string> path =  carto::Paths::findResourceFiles("shaders/templates", "anatomist", m_anatomistVersion);
-  if (path.empty()) {
-    std::cerr << "Error : No template shader found in shaders/templates." << std::endl;
+  carto::rc_ptr<QOpenGLShaderProgram> program( new QOpenGLShaderProgram() );
+  program->create();
+
+  string vertexSource = readShaderFile( "blend.vs.glsl" );
+  string fragmentSource = readShaderFile( "blend.fs.glsl" );
+  if( vertexSource.empty() || fragmentSource.empty() )
+    return carto::rc_ptr<QOpenGLShaderProgram>();
+
+  if( !program->addShaderFromSourceCode( QOpenGLShader::Vertex,
+                                         QString::fromStdString( vertexSource ) ) )
+  {
+    cerr << "Blend vertex shader error: " << program->log().toStdString() << endl;
     return carto::rc_ptr<QOpenGLShaderProgram>();
   }
 
-  program->create();
-  this->setGLSLVersion(420);
-  vertexSource = readShaderFile(path.front()+"/blend.vs.glsl");
-
-  if(!program->addShaderFromSourceCode(QOpenGLShader::Vertex, QString::fromStdString(vertexSource)))
+  if( !program->addShaderFromSourceCode( QOpenGLShader::Fragment,
+                                         QString::fromStdString( fragmentSource ) ) )
   {
-    std::cerr << "Vertex shader error : " << program->log().toStdString() << std::endl;
+    cerr << "Blend fragment shader error: " << program->log().toStdString() << endl;
+    return carto::rc_ptr<QOpenGLShaderProgram>();
   }
 
-  fragmentSource = readShaderFile(path.front()+"/blend.fs.glsl");
-  if(!program->addShaderFromSourceCode(QOpenGLShader::Fragment, QString::fromStdString(fragmentSource)))
+  if( !program->link() )
   {
-    std::cout << "Fragment shader error : " << program->log().toStdString() << std::endl;
+    cerr << "Blend shader link error: " << program->log().toStdString() << endl;
+    return carto::rc_ptr<QOpenGLShaderProgram>();
   }
 
-  if(!program->link())
-  {
-    std::cerr << "Shader linkage error : " << program->log().toStdString() << std::endl; 
-  }
-  
   return program;
 }
 
+
 void dynamicShaderBuilder::resetBuildState()
 {
-  m_effects.clear();               // list filled by addEffect()
-  m_illuminationModel.reset();     // set by setIlluminationModel()
-  m_baseShaderTemplate.clear();          // set by setBaseTemplate()
+  m_effects.clear();
+  m_illuminationModel.reset();
 }

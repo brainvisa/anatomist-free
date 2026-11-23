@@ -48,6 +48,9 @@
 #include <anatomist/surface/IShaderModule.h>
 #include <QOpenGLContext>
 #include <QSurfaceFormat>
+#include <QVector2D>
+#include <QVector3D>
+#include <QVector4D>
 
 // uncomment this to allow lots of output messages about GL lists
 //#define ANA_DEBUG_GLLISTS
@@ -638,7 +641,46 @@ void GLObjectUniforms::callList() const
 
   if(_module)
   {
+    // declared parameters first: setupObjectUniforms() may override them
+    updateParameterUniforms();
     _module->setupObjectUniforms(*_shader, *_glObj);
+  }
+}
+
+void GLObjectUniforms::updateParameterUniforms() const
+{
+  const std::string moduleName = _module->name();
+  for( const ShaderParameter & p : _module->parameters() )
+  {
+    GLint loc = _shader->uniformLocation(
+      ShaderParameter::uniformName( moduleName, p.name ).c_str() );
+    if( loc < 0 )
+      continue;   // not used by the shader (removed by the compiler)
+
+    // value of this object, or the default one
+    std::vector<float> v = _glObj->shaderParameter( moduleName, p.name );
+    v.resize( ShaderParameter::components( p.type ), 0.f );
+
+    switch( p.type )
+    {
+      case ShaderParameter::Float:
+        _shader->setUniformValue( loc, (GLfloat) v[0] );
+        break;
+      case ShaderParameter::Int:
+      case ShaderParameter::Bool:   // GLSL bools are set as ints
+        _shader->setUniformValue( loc, (GLint) v[0] );
+        break;
+      case ShaderParameter::Vec2:
+        _shader->setUniformValue( loc, QVector2D( v[0], v[1] ) );
+        break;
+      case ShaderParameter::Vec3:
+        _shader->setUniformValue( loc, QVector3D( v[0], v[1], v[2] ) );
+        break;
+      case ShaderParameter::Vec4:
+      case ShaderParameter::Color:
+        _shader->setUniformValue( loc, QVector4D( v[0], v[1], v[2], v[3] ) );
+        break;
+    }
   }
 }
 
@@ -785,5 +827,3 @@ void GLItemList::callList() const
 GLNoExecItemList::~GLNoExecItemList()
 {
 }
-
-

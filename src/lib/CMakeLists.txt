@@ -186,6 +186,7 @@ set( _headers
     surface/shaderProgramCache.h
     surface/shaderProgramKey.h
     surface/shaderTypes.h
+    surface/glslFileModule.h
     surface/shownormals.h
     surface/shownormalsgui.h
     surface/vectorfield.h
@@ -447,6 +448,7 @@ set( _sources
     surface/triangulated.cc
     surface/shaderModuleRegistry.cc
     surface/shaderProgramCache.cc
+    surface/glslFileModule.cc
     surface/shownormals.cc
     surface/shownormalsgui.cc
     surface/vectorfield.cc
