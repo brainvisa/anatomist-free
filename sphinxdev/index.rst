@@ -62,6 +62,12 @@ View/controler model
 :doc:`controler`
 
 
+Shaders system in Anatomist 7
++++++++++++++++++++++++++++++
+
+:doc:`shader_documentation`
+
+
 More or less obsolete docs
 ++++++++++++++++++++++++++
 
@@ -85,3 +91,4 @@ Contents
   developer_details
   controler
   aobj_format
+  shader_documentation
