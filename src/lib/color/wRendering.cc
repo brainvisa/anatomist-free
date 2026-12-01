@@ -47,7 +47,20 @@
 #include <anatomist/application/settings.h>
 #include <anatomist/dialogs/colorDialog.h>
 #include <cartobase/object/object.h>
+#include <anatomist/commands/cSetShader.h>
+#include <anatomist/surface/glcomponent.h>
+#include <anatomist/surface/shaderModuleRegistry.h>
 #include <QDoubleValidator>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QPushButton>
+#include <QSlider>
+#include <QSpinBox>
+#include <QToolButton>
+#include <cmath>
+#include <map>
  
 using namespace anatomist;
 using namespace std;
@@ -61,6 +74,17 @@ struct RenderingWindow::Private
   set<AObject *>	initial;
   ObjectParamSelect	*objsel;
   bool			modified;
+
+  // Shader tab
+  QComboBox                    *illuminationCombo = nullptr;
+  map<string, QCheckBox *>     effectBoxes;   // effect module name -> box
+  QVBoxLayout                  *paramsLayout = nullptr;
+  QWidget                      *paramsWidget = nullptr; // rebuilt on change
+  set<string>                  expandedModules; // open parameter sections
+  QVBoxLayout                  *effectsLayout = nullptr;
+  QWidget                      *effectsWidget = nullptr; // rebuilt on change
+  int                          registryListener = -1;
+  bool                         shaderModified = false;
 };
  
  
@@ -124,6 +148,16 @@ RenderingWindow::RenderingWindow( const set<AObject *> &objL, QWidget* parent,
   connect( unlitColor_pushButton, SIGNAL( clicked() ), this,
            SLOT( unlitColorClicked() ) );
  
+  buildShaderTab();
+  // modules added, removed or reloaded while Anatomist runs (module files
+  // edited on disk): rebuild the lists and the parameter controls
+  _privdata->registryListener = ShaderModuleRegistry::addChangeListener(
+    [ this ]()
+    {
+      fillModuleLists();
+      updateInterface();
+    } );
+
   updateInterface();
   static_cast<QBoxLayout *>( layout() )->addStretch( 1 );
  
@@ -132,6 +166,7 @@ RenderingWindow::RenderingWindow( const set<AObject *> &objL, QWidget* parent,
  
 RenderingWindow::~RenderingWindow()
 {
+  ShaderModuleRegistry::removeChangeListener( _privdata->registryListener );
   _privdata->operating = true;
  
   /* sending SetMaterial command only when window is closed, to avoid sending
@@ -250,6 +285,8 @@ void RenderingWindow::updateInterface()
                       (int) ( _material.unlitColor(1) * 255.9 ),
                       (int) ( _material.unlitColor(2) * 255.9 ) ) );
     unlitColor_pushButton->setIcon( pix );
+
+    updateShaderTab();
   }
  
   blockSignals( false );
@@ -360,6 +397,24 @@ void RenderingWindow::runCommand()
       theProcessor->execute( com );
       _privdata->modified = false;
     }
+
+  /* shader changes are already applied to the objects; the command records
+     the final state of each object, for the history and scripts */
+  if( _privdata->shaderModified && !_parents.empty() )
+  {
+    for( AObject *o : _parents )
+    {
+      GLComponent *glc = o->glAPI();
+      if( !glc )
+        continue;
+      const set<string> & mods = glc->shaderModules();
+      SetShaderCommand *com = new SetShaderCommand(
+        set<AObject *>{ o }, vector<string>( mods.begin(), mods.end() ), true,
+        vector<string>(), vector<string>(), glc->shaderParameters() );
+      theProcessor->execute( com );
+    }
+    _privdata->shaderModified = false;
+  }
 }
  
  
@@ -491,5 +546,443 @@ void RenderingWindow::unlitColorClicked()
  
   _privdata->modified = true;
   updateObjectsRendering();
+  _privdata->operating = false;
+}
+
+// ---------------------------------------------------------------------------
+// Shader tab
+// ---------------------------------------------------------------------------
+
+/* The Shader tab is built in code rather than in color_rendering.ui, since
+   its contents depend on the shader modules registered at run time (by
+   Anatomist and by plugins).
+
+   Qt notes:
+   - a widget created with "new" and added to a layout becomes a child of the
+     widget that owns the layout: Qt deletes it with its parent, so there is
+     no delete to write (except to rebuild the parameters, below);
+   - connect( sender, &Class::signal, this, [ ... ]( args ){ ... } ) calls the
+     lambda each time the signal is emitted. The 3rd argument ("this") is the
+     context: the connection is removed when this window is destroyed;
+   - some signals exist in several versions (e.g. QSpinBox::valueChanged(int)
+     and valueChanged(const QString &) in Qt 5): QOverload<int>::of( ... )
+     selects one;
+   - setChecked(), setValue()... emit their signals too, even when called by
+     the code: the handlers test _privdata->operating, set by
+     updateInterface(), to ignore them (blockSignals() on the window does not
+     block the signals of its child widgets). */
+
+void RenderingWindow::buildShaderTab()
+{
+  QWidget *tab = new QWidget;
+  QVBoxLayout *vl = new QVBoxLayout( tab );
+
+  // illumination model: one at most
+  QHBoxLayout *hl = new QHBoxLayout;
+  hl->addWidget( new QLabel( tr( "Illumination model:" ) ) );
+  QComboBox *combo = new QComboBox;
+  hl->addWidget( combo, 1 );
+  vl->addLayout( hl );
+  _privdata->illuminationCombo = combo;
+
+  connect( combo, QOverload<int>::of( &QComboBox::currentIndexChanged ),
+           this, [ this, combo ]( int index )
+           {
+             if( _privdata->operating || index < 0 )
+               return;
+             setIlluminationModel(
+               combo->itemData( index ).toString().toStdString() );
+           } );
+
+  // effects: any number
+  QGroupBox *effects = new QGroupBox( tr( "Effects" ) );
+  _privdata->effectsLayout = new QVBoxLayout( effects );
+  vl->addWidget( effects );
+
+  // parameters of the active modules, rebuilt when modules change
+  QGroupBox *params = new QGroupBox( tr( "Parameters" ) );
+  _privdata->paramsLayout = new QVBoxLayout( params );
+  vl->addWidget( params );
+  vl->addStretch( 1 );
+
+  fillModuleLists();
+
+  tabWidget->addTab( tab, tr( "Shader" ) );
+}
+
+
+void RenderingWindow::fillModuleLists()
+{
+  // programmatic changes below must not be taken as user actions
+  bool wasOperating = _privdata->operating;
+  _privdata->operating = true;
+
+  // illumination models
+  QComboBox *combo = _privdata->illuminationCombo;
+  combo->clear();
+  combo->addItem( tr( "None" ), QString() );  // item data: module name
+  for( const string & n
+         : ShaderModuleRegistry::moduleNames( ShaderKind::Illumination ) )
+    combo->addItem( QString::fromStdString( n ), QString::fromStdString( n ) );
+
+  // effects. Window-only effects (fog, depth peeling) are switched on in the
+  // window (Scene tools), not per object: not listed.
+  delete _privdata->effectsWidget;  // deletes the previous check boxes
+  _privdata->effectBoxes.clear();
+  QWidget *w = new QWidget;
+  QVBoxLayout *el = new QVBoxLayout( w );
+  el->setContentsMargins( 0, 0, 0, 0 );
+  for( const string & n
+         : ShaderModuleRegistry::moduleNames( ShaderKind::Effect ) )
+  {
+    carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( n );
+    if( m.isNull() || m->windowOnly() )
+      continue;
+    QCheckBox *cb = new QCheckBox( QString::fromStdString( n ) );
+    el->addWidget( cb );
+    _privdata->effectBoxes[ n ] = cb;
+    connect( cb, &QCheckBox::toggled, this, [ this, n ]( bool on )
+             {
+               if( _privdata->operating )
+                 return;
+               setEffectEnabled( n, on );
+             } );
+  }
+  if( _privdata->effectBoxes.empty() )
+    el->addWidget( new QLabel( tr( "No effect available" ) ) );
+  _privdata->effectsWidget = w;
+  _privdata->effectsLayout->addWidget( w );
+
+  _privdata->operating = wasOperating;
+}
+
+
+GLComponent* RenderingWindow::firstGLComponent() const
+{
+  // a selected object first, else one of their children (an MObject may
+  // have no GL API of its own)
+  for( AObject *o : _parents )
+    if( o->glAPI() )
+      return o->glAPI();
+  for( AObject *o : SetShaderCommand::shaderTargets( _parents ) )
+    if( o->glAPI() )
+      return o->glAPI();
+  return nullptr;
+}
+
+
+void RenderingWindow::updateShaderTab()
+{
+  // called by updateInterface(), with _privdata->operating set
+  GLComponent *glc = firstGLComponent();
+  _privdata->illuminationCombo->setEnabled( glc != nullptr );
+  for( auto & e : _privdata->effectBoxes )
+    e.second->setEnabled( glc != nullptr );
+
+  if( glc )
+  {
+    const set<string> & mods = glc->shaderModules();
+
+    int index = 0;  // "None"
+    QComboBox *combo = _privdata->illuminationCombo;
+    for( int i = 1; i < combo->count(); ++i )
+      if( mods.count( combo->itemData( i ).toString().toStdString() ) )
+        index = i;
+    combo->setCurrentIndex( index );
+
+    for( auto & e : _privdata->effectBoxes )
+      e.second->setChecked( mods.count( e.first ) != 0 );
+  }
+
+  buildParameterControls();
+}
+
+
+void RenderingWindow::buildParameterControls()
+{
+  // deleting the widget deletes all the controls it contains
+  delete _privdata->paramsWidget;
+  QWidget *w = new QWidget;
+  QVBoxLayout *vl = new QVBoxLayout( w );
+  vl->setContentsMargins( 0, 0, 0, 0 );
+  vl->setSpacing( 2 );
+  _privdata->paramsWidget = w;
+  _privdata->paramsLayout->addWidget( w );
+
+  GLComponent *glc = firstGLComponent();
+  bool any = false;
+  if( glc )
+    for( const string & name : glc->shaderModules() )
+    {
+      carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( name );
+      if( m.isNull() )
+        continue;
+      vector<ShaderParameter> params = m->parameters();
+      if( params.empty() )
+        continue;
+      any = true;
+
+      /* one collapsible section per module: a header button with an arrow,
+         which shows or hides the body holding the parameter controls. The
+         open sections are remembered in _privdata->expandedModules, since
+         this panel is rebuilt each time a module is added or removed. */
+      bool open = _privdata->expandedModules.count( name ) != 0;
+
+      QToolButton *header = new QToolButton;
+      header->setText( QString::fromStdString( name ) );
+      header->setToolButtonStyle( Qt::ToolButtonTextBesideIcon );
+      header->setArrowType( open ? Qt::DownArrow : Qt::RightArrow );
+      header->setAutoRaise( true );   // flat, like a title
+      QFont font = header->font();
+      font.setBold( true );
+      header->setFont( font );
+      vl->addWidget( header );
+
+      QWidget *body = new QWidget;
+      QFormLayout *fl = new QFormLayout( body );
+      fl->setContentsMargins( 16, 0, 0, 4 );  // indented under the header
+      for( const ShaderParameter & p : params )
+        fl->addRow( QString::fromStdString( p.label.empty() ? p.name
+                                                            : p.label ),
+                    parameterControl( name, p,
+                                      glc->shaderParameter( name, p.name ) ) );
+      body->setVisible( open );
+      vl->addWidget( body );
+
+      connect( header, &QToolButton::clicked, this,
+               [ this, name, header, body ]()
+               {
+                 bool show = !body->isVisible();
+                 body->setVisible( show );
+                 header->setArrowType( show ? Qt::DownArrow
+                                            : Qt::RightArrow );
+                 if( show )
+                   _privdata->expandedModules.insert( name );
+                 else
+                   _privdata->expandedModules.erase( name );
+               } );
+    }
+
+  if( !any )
+    vl->addWidget( new QLabel( tr( "No parameter" ) ) );
+}
+
+
+QWidget* RenderingWindow::parameterControl( const string & module,
+                                            const ShaderParameter & p,
+                                            const vector<float> & current )
+{
+  unsigned n = ShaderParameter::components( p.type );
+  vector<float> value = current;
+  value.resize( n, 0.f );
+  const string param = p.name;
+  float minimum = p.minimum, maximum = p.maximum;
+  if( maximum <= minimum )
+  {
+    minimum = -1e6f;
+    maximum = 1e6f;
+  }
+
+  switch( p.type )
+  {
+    case ShaderParameter::Bool:
+    {
+      QCheckBox *cb = new QCheckBox;
+      cb->setChecked( value[0] != 0.f );
+      connect( cb, &QCheckBox::toggled, this,
+               [ this, module, param ]( bool on )
+               {
+                 setParameterValue( module, param, { on ? 1.f : 0.f } );
+               } );
+      return cb;
+    }
+
+    case ShaderParameter::Int:
+    {
+      QSpinBox *sb = new QSpinBox;
+      sb->setRange( (int) minimum, (int) maximum );
+      sb->setValue( (int) value[0] );
+      connect( sb, QOverload<int>::of( &QSpinBox::valueChanged ), this,
+               [ this, module, param ]( int v )
+               {
+                 setParameterValue( module, param, { (float) v } );
+               } );
+      return sb;
+    }
+
+    case ShaderParameter::Float:
+    {
+      // slider (0 to 1000) + spin box, kept in sync
+      QWidget *w = new QWidget;
+      QHBoxLayout *hl = new QHBoxLayout( w );
+      hl->setContentsMargins( 0, 0, 0, 0 );
+      QSlider *slider = new QSlider( Qt::Horizontal );
+      slider->setRange( 0, 1000 );
+      QDoubleSpinBox *sb = new QDoubleSpinBox;
+      sb->setDecimals( 3 );
+      sb->setRange( minimum, maximum );
+      sb->setSingleStep( ( maximum - minimum ) / 100. );
+      sb->setValue( value[0] );
+      slider->setValue( (int) std::lround( ( value[0] - minimum )
+                                           / ( maximum - minimum ) * 1000. ) );
+      hl->addWidget( slider, 1 );
+      hl->addWidget( sb );
+
+      // moving the slider sets the spin box, which applies the value
+      connect( slider, &QSlider::valueChanged, this,
+               [ sb, minimum, maximum ]( int i )
+               {
+                 sb->setValue( minimum + ( maximum - minimum ) * i / 1000. );
+               } );
+      connect( sb, QOverload<double>::of( &QDoubleSpinBox::valueChanged ),
+               this,
+               [ this, module, param, slider, minimum, maximum ]( double v )
+               {
+                 // update the slider without looping back into the spin box
+                 slider->blockSignals( true );
+                 slider->setValue( (int) std::lround(
+                   ( v - minimum ) / ( maximum - minimum ) * 1000. ) );
+                 slider->blockSignals( false );
+                 setParameterValue( module, param, { (float) v } );
+               } );
+      return w;
+    }
+
+    case ShaderParameter::Color:
+    {
+      QPushButton *button = new QPushButton;
+      button->setMaximumWidth( 48 );
+      auto setIcon = [ button ]( const vector<float> & c )
+      {
+        QPixmap pix( 32, 16 );
+        pix.fill( QColor::fromRgbF( c[0], c[1], c[2] ) );
+        button->setIcon( pix );
+      };
+      setIcon( value );
+      connect( button, &QPushButton::clicked, this,
+               [ this, module, param, button, setIcon ]()
+               {
+                 GLComponent *glc = firstGLComponent();
+                 if( !glc )
+                   return;
+                 vector<float> c = glc->shaderParameter( module, param );
+                 c.resize( 4, 1.f );
+                 int alpha = (int) ( c[3] * 255.9 );
+                 QColor col = QAColorDialog::getColor(
+                   QColor::fromRgbF( c[0], c[1], c[2] ), this,
+                   param.c_str(), &alpha, 0 );
+                 if( !col.isValid() )
+                   return;
+                 vector<float> v = { (float) col.redF(), (float) col.greenF(),
+                                     (float) col.blueF(), alpha / 255.f };
+                 setIcon( v );
+                 setParameterValue( module, param, v );
+               } );
+      return button;
+    }
+
+    default:  // Vec2, Vec3, Vec4: one spin box per component
+    {
+      QWidget *w = new QWidget;
+      QHBoxLayout *hl = new QHBoxLayout( w );
+      hl->setContentsMargins( 0, 0, 0, 0 );
+      vector<QDoubleSpinBox *> boxes;
+      for( unsigned i = 0; i < n; ++i )
+      {
+        QDoubleSpinBox *sb = new QDoubleSpinBox;
+        sb->setDecimals( 3 );
+        sb->setRange( minimum, maximum );
+        sb->setSingleStep( ( maximum - minimum ) / 100. );
+        sb->setValue( value[i] );
+        hl->addWidget( sb );
+        boxes.push_back( sb );
+      }
+      for( QDoubleSpinBox *sb : boxes )
+        connect( sb, QOverload<double>::of( &QDoubleSpinBox::valueChanged ),
+                 this, [ this, module, param, boxes ]( double )
+                 {
+                   vector<float> v;
+                   for( QDoubleSpinBox *b : boxes )
+                     v.push_back( (float) b->value() );
+                   setParameterValue( module, param, v );
+                 } );
+      return w;
+    }
+  }
+  return nullptr;  // not reached: every type is handled above
+}
+
+
+void RenderingWindow::setIlluminationModel( const string & name )
+{
+  for( AObject *o : SetShaderCommand::shaderTargets( _parents ) )
+  {
+    GLComponent *glc = o->glAPI();
+    if( !glc )
+      continue;
+    // at most one illumination model: remove the current one(s)
+    set<string> mods = glc->shaderModules();
+    for( auto it = mods.begin(); it != mods.end(); )
+    {
+      carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( *it );
+      if( !m.isNull() && m->kind() == ShaderKind::Illumination )
+        it = mods.erase( it );
+      else
+        ++it;
+    }
+    if( !name.empty() )
+      mods.insert( name );
+    glc->setShaderModules( mods );
+  }
+  if( !name.empty() )
+    _privdata->expandedModules.insert( name );  // show its parameters
+  notifyShaderChange();
+  buildParameterControls();
+}
+
+
+void RenderingWindow::setEffectEnabled( const string & name, bool enabled )
+{
+  for( AObject *o : SetShaderCommand::shaderTargets( _parents ) )
+  {
+    GLComponent *glc = o->glAPI();
+    if( !glc )
+      continue;
+    if( enabled )
+      glc->addShaderModule( name );
+    else
+      glc->removeShaderModule( name );
+  }
+  if( enabled )
+    _privdata->expandedModules.insert( name );  // show its parameters
+  notifyShaderChange();
+  buildParameterControls();
+}
+
+
+void RenderingWindow::setParameterValue( const string & module,
+                                         const string & param,
+                                         const vector<float> & value )
+{
+  if( _privdata->operating )
+    return;
+  for( AObject *o : SetShaderCommand::shaderTargets( _parents ) )
+    if( o->glAPI() )
+      o->glAPI()->setShaderParameter( module, param, value );
+  notifyShaderChange();
+}
+
+
+void RenderingWindow::notifyShaderChange()
+{
+  _privdata->operating = true;
+  _privdata->shaderModified = true;
+  // children too: each one is drawn with its own shader settings
+  for( AObject *o : SetShaderCommand::shaderTargets( _parents ) )
+  {
+    o->setChanged();
+    o->notifyObservers( this );  // "this": ignored by update() below
+    o->clearHasChangedFlags();
+  }
   _privdata->operating = false;
 }

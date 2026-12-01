@@ -16,9 +16,13 @@ uniform bool u_isOutlinedRendering;
 uniform bool u_colorNormals;
 uniform bool u_lightingEnabled;
 
-uniform bool u_hasFog;
-uniform float u_fogDensity;
-uniform vec4 u_fogColor;
+// object material, sent for every object by GLObjectUniforms
+// (defaults when the object has no material: white, no specular, 20)
+uniform vec4 u_materialAmbient;
+uniform vec4 u_materialDiffuse;
+uniform vec4 u_materialSpecular;
+uniform float u_materialShininess;
+uniform bool u_normalIsDirection;
 
 uniform sampler1D u_texture1D[MAX_TEXTURE_UNITS];
 uniform int u_nbTexture1D;
@@ -261,14 +265,6 @@ void main()
 
   {Effect Call}
 
-  if(u_hasFog)
-  {
-    float dist = length(v_eyeVertexPosition.xyz);
-    float fogFactor = exp(-u_fogDensity * dist);
-    fogFactor = clamp(fogFactor, 0.0, 1.0);
-    color = mix(u_fogColor, color, fogFactor);
-  }
-  
   fragColor = color;
 }
 

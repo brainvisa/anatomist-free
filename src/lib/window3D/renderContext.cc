@@ -284,8 +284,9 @@ ShaderProgramKey RenderContext::programKey( GLComponent * glObj ) const
   ShaderProgramKey key;
   key.pipeline = glObj->renderPipeline();
   key.modules = glObj->shaderModules();
-  if( d->glwman->useDepthPeeling() )
-    key.modules.insert( shadermodules::DepthPeeling ); // window decision
+  // effects of the window (depth peeling, fog, plugin effects...)
+  const std::set<std::string> & windowModules = d->glwman->windowShaderModules();
+  key.modules.insert( windowModules.begin(), windowModules.end() );
   key.vertexTemplate   = glObj->glVertexShaderTemplate();
   key.fragmentTemplate = glObj->glFragmentShaderTemplate();
   key.geometryTemplate = glObj->glGeometryShaderTemplate();
@@ -447,6 +448,10 @@ void RenderContext::setupOpenGLState()
     d->glwman->fogParameters().fogColor[1] = d->window->light()->Background()[1];
     d->glwman->fogParameters().fogColor[2] = d->window->light()->Background()[2];
     d->glwman->fogParameters().fogColor[3] = d->window->light()->Background()[3];
+    // fog module (anatomist.fog, a window effect): fades to the background
+    const GLfloat *bg = d->window->light()->Background();
+    d->glwman->setWindowShaderParameter( shadermodules::Fog, "color",
+                                         { bg[0], bg[1], bg[2], bg[3] } );
   }
   else
   {

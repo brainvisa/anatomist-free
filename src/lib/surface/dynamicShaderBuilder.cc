@@ -45,6 +45,7 @@
 #include <anatomist/config/version.h>
 
 #include <anatomist/surface/dynamicShaderBuilder.h>
+#include <anatomist/surface/shaderModuleRegistry.h>
 #include <cartobase/config/paths.h>
 
 using namespace anatomist;
@@ -231,6 +232,9 @@ string dynamicShaderBuilder::readShaderFile( const string & fileName ) const
 
   QTextStream in( &file );
   string content = in.readAll().toStdString();
+
+  // recompile when this template is edited while Anatomist runs
+  ShaderModuleRegistry::watchTemplateFile( filePath );
 
   // a file that declares its own version keeps it (e.g. a plugin program
   // written for another GLSL version): adding ours would make two

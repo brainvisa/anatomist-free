@@ -38,15 +38,119 @@
 #include <anatomist/config/version.h>
 #include <anatomist/misc/error.h>
 #include <cartobase/config/paths.h>
+#include <anatomist/surface/shaderProgramCache.h>
+#include <anatomist/application/Anatomist.h>
+#include <anatomist/window/Window.h>
+#include <anatomist/window/glwidgetmanager.h>
+#include <QCoreApplication>
 #include <QDirIterator>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QString>
 #include <iostream>
 #include <list>
 
-#include "testShaderModules.h" //test to remove
-
 using namespace anatomist;
 using namespace std;
+
+
+namespace
+{
+  /* Module files loaded from directories, and the Qt watcher that reports
+     their changes (see ShaderModuleRegistry::loadModuleFiles()). */
+  struct FileWatch
+  {
+    QFileSystemWatcher *watcher = nullptr;
+    map<string, string> fileModules;  // module file path -> module name
+    set<string> dirs;                 // root module directories
+    set<string> templates;            // shader template files in use
+  };
+
+  FileWatch & fileWatch()
+  {
+    static FileWatch fw;
+    return fw;
+  }
+
+  map<int, ShaderModuleRegistry::ChangeListener> & listeners()
+  {
+    static map<int, ShaderModuleRegistry::ChangeListener> l;
+    return l;
+  }
+
+  void notifyListeners()
+  {
+    // copy: a listener may add or remove listeners
+    map<int, ShaderModuleRegistry::ChangeListener> l = listeners();
+    for( auto & entry : l )
+      entry.second();
+  }
+
+  /// adds a path to the watcher, if it is not already watched
+  void watchPath( const string & path )
+  {
+    FileWatch & fw = fileWatch();
+    if( !fw.watcher )
+      return;
+    QString qpath = QString::fromStdString( path );
+    if( QFileInfo::exists( qpath ) && !fw.watcher->files().contains( qpath )
+        && !fw.watcher->directories().contains( qpath ) )
+      fw.watcher->addPath( qpath );
+  }
+
+  /// watches a root directory, its sub-directories and its module files
+  void watchDirectory( const string & dir )
+  {
+    watchPath( dir );
+    QDirIterator it( QString::fromStdString( dir ),
+                     QDir::Dirs | QDir::NoDotAndDotDot,
+                     QDirIterator::Subdirectories );
+    while( it.hasNext() )
+      watchPath( it.next().toStdString() );
+  }
+
+  /* Creates the watcher, once a Qt application exists (the registry may be
+     used before), and watches everything loaded so far. */
+  void ensureWatcher()
+  {
+    FileWatch & fw = fileWatch();
+    if( fw.watcher || !QCoreApplication::instance() )
+      return;
+
+    /* QFileSystemWatcher emits directoryChanged() when a file is added to,
+       removed from or renamed in a watched directory, and fileChanged()
+       when a watched file is modified or removed. Its parent is the
+       application, which deletes it on exit. */
+    fw.watcher = new QFileSystemWatcher( QCoreApplication::instance() );
+    QObject::connect( fw.watcher, &QFileSystemWatcher::directoryChanged,
+                      []( const QString & )
+                      { ShaderModuleRegistry::rescanModuleFiles(); } );
+    QObject::connect( fw.watcher, &QFileSystemWatcher::fileChanged,
+                      []( const QString & qpath )
+                      {
+                        string path = qpath.toStdString();
+                        if( fileWatch().templates.count( path ) )
+                          ShaderModuleRegistry::reloadTemplateFile( path );
+                        else
+                          ShaderModuleRegistry::reloadModuleFile( path );
+                      } );
+
+    for( const string & dir : fw.dirs )
+      watchDirectory( dir );
+    for( const auto & f : fw.fileModules )
+      watchPath( f.first );
+    for( const string & t : fw.templates )
+      watchPath( t );
+  }
+
+  /// true if the module registered under name was read from this file
+  bool isModuleOfFile( const string & name, const string & path )
+  {
+    carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( name );
+    GlslFileModule *fm = dynamic_cast<GlslFileModule *>( m.get() );
+    return fm && fm->path() == path;
+  }
+}
 
 
 map<string, carto::rc_ptr<IShaderModule> > & ShaderModuleRegistry::modules()
@@ -62,7 +166,7 @@ map<string, carto::rc_ptr<IShaderModule> > & ShaderModuleRegistry::modules()
     };
     add( new BlinnPhongIlluminationModel );
     add( new DepthPeelingEffect );
-    add( new TestShrinkEffect ); //test to remove
+    // anatomist.fog is a module file: shaders/modules/anatomist/fog.glsl
     return r;
   }();
 
@@ -94,6 +198,9 @@ int ShaderModuleRegistry::loadModuleFiles( const string & directory,
   QDirIterator it( QString::fromStdString( directory ),
                    QStringList() << "*.glsl", QDir::Files,
                    QDirIterator::Subdirectories );
+  FileWatch & fw = fileWatch();
+  fw.dirs.insert( directory );
+
   while( it.hasNext() )
   {
     string path = it.next().toStdString();
@@ -107,9 +214,177 @@ int ShaderModuleRegistry::loadModuleFiles( const string & directory,
     // rc_ptr is intrusive (RCObject): building a second rc_ptr from the
     // same object shares its counter
     if( registerModule( carto::rc_ptr<IShaderModule>( module.get() ), replace ) )
+    {
+      fw.fileModules[ path ] = module->name();
       ++count;
+    }
   }
+
+  ensureWatcher();
+  watchDirectory( directory );
+  for( const auto & f : fw.fileModules )
+    watchPath( f.first );
   return count;
+}
+
+
+void ShaderModuleRegistry::rescanModuleFiles()
+{
+  FileWatch & fw = fileWatch();
+  bool changed = false;
+
+  // removed files: their modules go away
+  for( auto it = fw.fileModules.begin(); it != fw.fileModules.end(); )
+  {
+    if( QFileInfo::exists( QString::fromStdString( it->first ) ) )
+    {
+      ++it;
+      continue;
+    }
+    if( isModuleOfFile( it->second, it->first ) )
+    {
+      modules().erase( it->second );
+      cout << "Shader module " << it->second << " removed (file "
+           << it->first << " deleted)" << endl;
+      changed = true;
+    }
+    it = fw.fileModules.erase( it );
+  }
+
+  // new files (and new sub-directories)
+  for( const string & dir : fw.dirs )
+  {
+    watchDirectory( dir );
+    QDirIterator it( QString::fromStdString( dir ),
+                     QStringList() << "*.glsl", QDir::Files,
+                     QDirIterator::Subdirectories );
+    while( it.hasNext() )
+    {
+      string path = it.next().toStdString();
+      if( fw.fileModules.count( path ) )
+        continue;  // known: changes are handled by reloadModuleFile()
+      string error;
+      carto::rc_ptr<GlslFileModule> module
+        = GlslFileModule::load( path, error );
+      if( module.isNull() )
+      {
+        cerr << "Shader module file ignored: " << error << endl;
+        continue;
+      }
+      if( registerModule( carto::rc_ptr<IShaderModule>( module.get() ) ) )
+      {
+        fw.fileModules[ path ] = module->name();
+        watchPath( path );
+        cout << "Shader module " << module->name() << " added from "
+             << path << endl;
+        changed = true;
+      }
+    }
+  }
+
+  if( changed )
+  {
+    invalidatePrograms();
+    notifyListeners();
+  }
+}
+
+
+void ShaderModuleRegistry::reloadModuleFile( const string & path )
+{
+  FileWatch & fw = fileWatch();
+
+  /* Many editors save by writing a new file and renaming it over the old
+     one: the watcher then stops watching the path. Watch it again. */
+  watchPath( path );
+
+  if( !QFileInfo::exists( QString::fromStdString( path ) ) )
+    return;  // deleted: rescanModuleFiles() handles it
+
+  string error;
+  carto::rc_ptr<GlslFileModule> module = GlslFileModule::load( path, error );
+  if( module.isNull() )
+  {
+    cerr << "Shader module file not reloaded, previous version kept: "
+         << error << endl;
+    return;
+  }
+
+  // the name may have changed in the file header
+  auto known = fw.fileModules.find( path );
+  if( known != fw.fileModules.end() && known->second != module->name()
+      && isModuleOfFile( known->second, path ) )
+    modules().erase( known->second );
+
+  // replace only a module read from this same file, never another one
+  bool sameFile = isModuleOfFile( module->name(), path );
+  if( !registerModule( carto::rc_ptr<IShaderModule>( module.get() ),
+                       sameFile ) )
+    return;
+
+  fw.fileModules[ path ] = module->name();
+  cout << "Shader module " << module->name() << " reloaded from " << path
+       << endl;
+  invalidatePrograms();
+  notifyListeners();
+}
+
+
+void ShaderModuleRegistry::watchTemplateFile( const string & path )
+{
+  FileWatch & fw = fileWatch();
+  fw.templates.insert( path );
+  ensureWatcher();
+  watchPath( path );   // does nothing if already watched
+}
+
+
+void ShaderModuleRegistry::reloadTemplateFile( const string & path )
+{
+  // same as module files: an editor may have replaced the file
+  watchPath( path );
+
+  if( !QFileInfo::exists( QString::fromStdString( path ) ) )
+    return;  // being replaced, or deleted: nothing to recompile with
+
+  /* nothing to read here: the builder reads templates when it compiles.
+     Recompiling is enough; a template with errors gives compile errors,
+     and fixing it triggers this again. */
+  cout << "Shader template " << path << " changed: recompiling" << endl;
+  invalidatePrograms();
+}
+
+
+void ShaderModuleRegistry::invalidatePrograms()
+{
+  if( !QCoreApplication::instance() || !theAnatomist )
+    return;
+
+  // programs are deleted from the shared context
+  GLWidgetManager::sharedWidget()->makeCurrent();
+  ShaderProgramCache::instance().clear();
+
+  /* windows keep their programs in their primitive lists until they are
+     rebuilt: a refresh rebuilds them, compiling the programs again */
+  set<AWindow *> windows = theAnatomist->getWindows();
+  for( AWindow *w : windows )
+    w->SetRefreshFlag();
+  theAnatomist->Refresh();
+}
+
+
+int ShaderModuleRegistry::addChangeListener( ChangeListener listener )
+{
+  static int nextId = 0;
+  ensureWatcher();  // the application exists once a window listens
+  listeners()[ nextId ] = listener;
+  return nextId++;
+}
+
+
+void ShaderModuleRegistry::removeChangeListener( int id )
+{
+  listeners().erase( id );
 }
 
 
@@ -148,13 +423,17 @@ bool ShaderModuleRegistry::registerModule( carto::rc_ptr<IShaderModule> module,
   }
 
   m[ name ] = module;
+  notifyListeners();
   return true;
 }
 
 
 bool ShaderModuleRegistry::unregisterModule( const string & name )
 {
-  return modules().erase( name ) != 0;
+  if( modules().erase( name ) == 0 )
+    return false;
+  notifyListeners();
+  return true;
 }
 
 
@@ -190,6 +469,8 @@ vector<string> ShaderModuleRegistry::moduleNames( ShaderKind kind )
 vector<carto::rc_ptr<IShaderModule> >
 ShaderModuleRegistry::resolve( const set<string> & names )
 {
+  ensureWatcher();  // resolve() runs at render time: the application exists
+
   vector<carto::rc_ptr<IShaderModule> > out;
   auto & m = modules();
   for( const string & name : names )

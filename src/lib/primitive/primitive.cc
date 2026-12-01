@@ -538,7 +538,12 @@ void GLSceneUniforms::callList() const
   }
 
   if(_module)
+  {
+    // parameters of a window effect first: setupSceneUniforms() may
+    // override them
+    updateWindowParameterUniforms();
     _module->setupSceneUniforms(*_shader, *_scene);
+  }
   GLenum status = glGetError();
   if( status != GL_NO_ERROR )
     cerr << "GLSceneUniforms::callList() Could not set scene uniforms ! - "
@@ -615,23 +620,29 @@ void GLObjectUniforms::callList() const
 
   updateObjectClipUniforms();
 
+  /* Always sent, with defaults when the object has no material: uniform
+     values belong to the program, which is shared by every object with the
+     same modules, so a skipped uniform would keep the previous object's
+     value. */
   const Material *mat = _glObj->glMaterial();
-  if( mat )
-  {
-    GLint colorNormalsLoc = _shader->uniformLocation( "u_colorNormals" );
-    if( colorNormalsLoc >= 0 )
-    {
-      bool colorNormals = mat && mat->renderProperty( Material::ShaderColorNormals ) > 0;
-      _shader->setUniformValue( colorNormalsLoc, colorNormals );
-    }
 
-    GLint lightingEnabledLoc = _shader->uniformLocation( "u_lightingEnabled" );
-    if( lightingEnabledLoc >= 0 )
-    {
-      bool lighting = mat->renderProperty( Material::RenderLighting ) != 0;
-      _shader->setUniformValue(lightingEnabledLoc, lighting);
-    }
+  GLint colorNormalsLoc = _shader->uniformLocation( "u_colorNormals" );
+  if( colorNormalsLoc >= 0 )
+  {
+    bool colorNormals
+      = mat && mat->renderProperty( Material::ShaderColorNormals ) > 0;
+    _shader->setUniformValue( colorNormalsLoc, colorNormals );
   }
+
+  GLint lightingEnabledLoc = _shader->uniformLocation( "u_lightingEnabled" );
+  if( lightingEnabledLoc >= 0 )
+  {
+    // -1 (default) and 1 mean lit, 0 means unlit; no material: lit
+    bool lighting = !mat || mat->renderProperty( Material::RenderLighting ) != 0;
+    _shader->setUniformValue( lightingEnabledLoc, lighting );
+  }
+
+  updateMaterialUniforms( mat );
 
   GLint drawIndexLoc = _shader->uniformLocation( "u_drawIndex" );
   if( drawIndexLoc >= 0 )
@@ -647,41 +658,119 @@ void GLObjectUniforms::callList() const
   }
 }
 
-void GLObjectUniforms::updateParameterUniforms() const
+namespace
 {
-  const std::string moduleName = _module->name();
-  for( const ShaderParameter & p : _module->parameters() )
+  /// sets the uniform of one module parameter, from its float values
+  void setParameterUniform( QOpenGLShaderProgram & shader,
+                            const std::string & module,
+                            const ShaderParameter & p,
+                            std::vector<float> v )
   {
-    GLint loc = _shader->uniformLocation(
-      ShaderParameter::uniformName( moduleName, p.name ).c_str() );
+    GLint loc = shader.uniformLocation(
+      ShaderParameter::uniformName( module, p.name ).c_str() );
     if( loc < 0 )
-      continue;   // not used by the shader (removed by the compiler)
-
-    // value of this object, or the default one
-    std::vector<float> v = _glObj->shaderParameter( moduleName, p.name );
+      return;   // not used by the shader (removed by the compiler)
     v.resize( ShaderParameter::components( p.type ), 0.f );
 
     switch( p.type )
     {
       case ShaderParameter::Float:
-        _shader->setUniformValue( loc, (GLfloat) v[0] );
+        shader.setUniformValue( loc, (GLfloat) v[0] );
         break;
       case ShaderParameter::Int:
       case ShaderParameter::Bool:   // GLSL bools are set as ints
-        _shader->setUniformValue( loc, (GLint) v[0] );
+        shader.setUniformValue( loc, (GLint) v[0] );
         break;
       case ShaderParameter::Vec2:
-        _shader->setUniformValue( loc, QVector2D( v[0], v[1] ) );
+        shader.setUniformValue( loc, QVector2D( v[0], v[1] ) );
         break;
       case ShaderParameter::Vec3:
-        _shader->setUniformValue( loc, QVector3D( v[0], v[1], v[2] ) );
+        shader.setUniformValue( loc, QVector3D( v[0], v[1], v[2] ) );
         break;
       case ShaderParameter::Vec4:
       case ShaderParameter::Color:
-        _shader->setUniformValue( loc, QVector4D( v[0], v[1], v[2], v[3] ) );
+        shader.setUniformValue( loc, QVector4D( v[0], v[1], v[2], v[3] ) );
         break;
     }
   }
+}
+
+
+/* Sends the object material to every program, whatever its modules:
+   any illumination model or effect, in C++ or in a .glsl file, can read
+   it. The uniforms are declared in main.fs.glsl. Programs without some of
+   them (complete plugin programs, or unused uniforms removed by the GLSL
+   compiler) are skipped: uniformLocation() returns -1. */
+void GLObjectUniforms::updateMaterialUniforms( const Material *mat ) const
+{
+  GLint loc = _shader->uniformLocation( "u_materialAmbient" );
+  if( loc >= 0 )
+  {
+    if( mat )
+      _shader->setUniformValue( loc, mat->Ambient( 0 ), mat->Ambient( 1 ),
+                                mat->Ambient( 2 ), mat->Ambient( 3 ) );
+    else
+      _shader->setUniformValue( loc, 1.f, 1.f, 1.f, 1.f );
+  }
+
+  loc = _shader->uniformLocation( "u_materialDiffuse" );
+  if( loc >= 0 )
+  {
+    if( mat )
+      _shader->setUniformValue( loc, mat->Diffuse( 0 ), mat->Diffuse( 1 ),
+                                mat->Diffuse( 2 ), mat->Diffuse( 3 ) );
+    else
+      _shader->setUniformValue( loc, 1.f, 1.f, 1.f, 1.f );
+  }
+
+  loc = _shader->uniformLocation( "u_materialSpecular" );
+  if( loc >= 0 )
+  {
+    if( mat )
+      _shader->setUniformValue( loc, mat->Specular( 0 ), mat->Specular( 1 ),
+                                mat->Specular( 2 ), mat->Specular( 3 ) );
+    else
+      _shader->setUniformValue( loc, 0.f, 0.f, 0.f, 1.f );
+  }
+
+  loc = _shader->uniformLocation( "u_materialShininess" );
+  if( loc >= 0 )
+    _shader->setUniformValue( loc, mat ? mat->Shininess() : 20.f );
+
+  loc = _shader->uniformLocation( "u_normalIsDirection" );
+  if( loc >= 0 )
+    _shader->setUniformValue(
+      loc, mat && mat->renderProperty( Material::NormalIsDirection ) > 0 );
+}
+
+
+void GLObjectUniforms::updateParameterUniforms() const
+{
+  const std::string moduleName = _module->name();
+
+  /* a module the object does not carry comes from the window (window
+     effect): its parameters are the window's, set by GLSceneUniforms.
+     A module carried by the object uses the object's values. */
+  if( _glObj->shaderModules().count( moduleName ) == 0 )
+    return;
+
+  for( const ShaderParameter & p : _module->parameters() )
+    // value of this object, or the default one
+    setParameterUniform( *_shader, moduleName, p,
+                         _glObj->shaderParameter( moduleName, p.name ) );
+}
+
+
+void GLSceneUniforms::updateWindowParameterUniforms() const
+{
+  const std::string moduleName = _module->name();
+  if( _scene->windowShaderModules().count( moduleName ) == 0 )
+    return;   // not a window effect: per-object values, see GLObjectUniforms
+
+  for( const ShaderParameter & p : _module->parameters() )
+    // value of this window, or the default one
+    setParameterUniform( *_shader, moduleName, p,
+                         _scene->windowShaderParameter( moduleName, p.name ) );
 }
 
 void GLObjectUniforms::getUniformsLocations(UniformsLocations & locations) const

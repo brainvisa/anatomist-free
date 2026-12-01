@@ -39,11 +39,15 @@
 #include <anatomist/color/Material.h>
 #include <anatomist/ui/ui_color_rendering.h>
 #include <set>
+#include <string>
+#include <vector>
  
  
 namespace anatomist
 {
   class AObject;
+  class GLComponent;
+  struct ShaderParameter;
 }
  
  
@@ -84,6 +88,33 @@ protected:
   anatomist::Material			_material;
  
 private:
+  // Shader tab: shader modules and their parameters (see IShaderModule)
+  /// creates the Shader tab (illumination model, effects, parameters)
+  void buildShaderTab();
+  /// (re)fills the illumination model list and the effect check boxes
+  /// from the shader module registry
+  void fillModuleLists();
+  /// sets the Shader tab from the first selected object
+  void updateShaderTab();
+  /// (re)creates the controls of the parameters of the active modules
+  void buildParameterControls();
+  /// creates the control of one parameter
+  QWidget* parameterControl( const std::string & module,
+                             const anatomist::ShaderParameter & param,
+                             const std::vector<float> & value );
+  /// first selected object that has a GL API, or null
+  anatomist::GLComponent* firstGLComponent() const;
+  /// replaces the illumination model of the selected objects ("": none)
+  void setIlluminationModel( const std::string & name );
+  /// adds or removes an effect on the selected objects
+  void setEffectEnabled( const std::string & name, bool enabled );
+  /// sets a parameter value on the selected objects
+  void setParameterValue( const std::string & module,
+                          const std::string & param,
+                          const std::vector<float> & value );
+  /// notifies the selected objects after a shader change
+  void notifyShaderChange();
+
   struct Private;
   Private	*_privdata;
 };

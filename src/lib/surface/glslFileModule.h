@@ -36,6 +36,8 @@ namespace anatomist
   * - \c kind (required): \c illumination or \c effect,
   * - \c phase (effects only, default \c color): \c discard, \c color or
   *   \c atmosphere. \c output is reserved to Anatomist.
+  * - \c scope (effects only, default \c object): \c window for an effect
+  *   meant for a whole window only (see IShaderModule::windowOnly()).
   *
   * Parameters (see ShaderParameter), one directive each, after the header:
   * \code
@@ -85,6 +87,7 @@ namespace anatomist
     std::string name() const override { return _name; }
     ShaderKind kind() const override { return _kind; }
     EffectPhase phase() const override { return _phase; }
+    bool windowOnly() const override { return _windowOnly; }
     std::string snippet( ShaderStage stage, ShaderSlot slot ) const override;
     std::vector<ShaderParameter> parameters() const override
     { return _parameters; }
@@ -103,6 +106,7 @@ namespace anatomist
     std::string _name;
     ShaderKind _kind = ShaderKind::Effect;
     EffectPhase _phase = EffectPhase::Color;
+    bool _windowOnly = false;
     std::string _path;
     std::map<std::pair<ShaderStage, ShaderSlot>, std::string> _snippets;
     std::vector<ShaderParameter> _parameters;

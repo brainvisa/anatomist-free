@@ -209,6 +209,16 @@ carto::rc_ptr<GlslFileModule> GlslFileModule::parse( const string & source,
             return fail( "phase must be discard, color or atmosphere, not '"
                          + value + "'" );
         }
+        else if( key == "scope" )
+        {
+          if( value == "window" )
+            module->_windowOnly = true;
+          else if( value == "object" )
+            module->_windowOnly = false;
+          else
+            return fail( "scope must be object or window, not '"
+                         + value + "'" );
+        }
         else
           return fail( "unknown key '" + key + "'" );
       }

@@ -1,42 +1,10 @@
-/* This software and supporting documentation are distributed by
- *     CEA/NeuroSpin, Batiment 145,
- *     91191 Gif-sur-Yvette cedex
- *     France
- *
- * This software is governed by the CeCILL-B license under
- * French law and abiding by the rules of distribution of free software.
- * You can  use, modify and/or redistribute the software under the
- * terms of the CeCILL-B license as circulated by CEA, CNRS
- * and INRIA at the following URL "http://www.cecill.info".
- *
- * As a counterpart to the access to the source code and  rights to copy,
- * modify and redistribute granted by the license, users are provided only
- * with a limited warranty  and the software's author,  the holder of the
- * economic rights,  and the successive licensors  have only  limited
- * liability.
- *
- * In this respect, the user's attention is drawn to the risks associated
- * with loading,  using,  modifying and/or developing or reproducing the
- * software by the user in light of its specific status of free software,
- * that may mean  that it is complicated to manipulate,  and  that  also
- * therefore means  that it is reserved for developers  and  experienced
- * professionals having in-depth computer knowledge. Users are therefore
- * encouraged to load and test the software's suitability as regards their
- * requirements in conditions enabling the security of their systems and/or
- * data to be ensured and,  more generally, to use and operate it in the
- * same conditions as regards security.
- *
- * The fact that you are presently reading this means that you have had
- * knowledge of the CeCILL-B license and that you accept its terms.
- */
-
-
 #ifndef ANATOMIST_SURFACE_SHADERMODULEREGISTRY_H
 #define ANATOMIST_SURFACE_SHADERMODULEREGISTRY_H
 
 #include <anatomist/surface/shaderTypes.h>
 #include <anatomist/surface/IShaderModule.h>
 #include <cartobase/smart/rcptr.h>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -97,6 +65,53 @@ namespace anatomist
     */
     static int loadModuleFiles( const std::string & directory,
                                 bool replace = false );
+
+    /**
+    * \brief Callback called when the set of modules changes: a module
+    *        registered, removed, or reloaded from its file.
+    */
+    typedef std::function<void()> ChangeListener;
+
+    /// Adds a change callback; returns its id, for removeChangeListener().
+    static int addChangeListener( ChangeListener listener );
+    static void removeChangeListener( int id );
+
+    /**
+    * \brief Recompiles the shader programs: empties ShaderProgramCache and
+    *        refreshes all the windows, which rebuild their programs.
+    *
+    * Needed when the code of a module changes (reloaded file); not when the
+    * modules of an object change (that changes its program key).
+    */
+    static void invalidatePrograms();
+
+    /**
+    * \name Module file watching
+    * The directories given to loadModuleFiles() (including the
+    * shaders/modules resource directories) are watched while Anatomist
+    * runs: a .glsl file added there is loaded, a modified file is reloaded
+    * (a file with errors keeps the previous version), a deleted file
+    * removes its module. Programs are then recompiled and listeners
+    * notified. These two methods are called by the file watcher.
+    */
+    //@{
+    static void rescanModuleFiles();
+    static void reloadModuleFile( const std::string & path );
+    //@}
+
+    /**
+    * \name Shader template watching
+    * Every template file read by dynamicShaderBuilder (main.*.glsl,
+    * blend.*.glsl, the templates of plugin objects) is watched: when it is
+    * modified, the programs are recompiled (invalidatePrograms()). No
+    * listener is notified, since the set of modules does not change.
+    * watchTemplateFile() is called by the builder, reloadTemplateFile() by
+    * the file watcher.
+    */
+    //@{
+    static void watchTemplateFile( const std::string & path );
+    static void reloadTemplateFile( const std::string & path );
+    //@}
 
     /**
     * \brief Removes a module.

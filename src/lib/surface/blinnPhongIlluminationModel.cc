@@ -17,11 +17,8 @@ std::string BlinnPhongIlluminationModel::getUniformDeclarations() const
 // uniform vec3 u_lightSpecular;
 // uniform float u_lightIntensity;
 uniform vec3 u_viewPosition; 
-uniform vec4 u_materialAmbient;
-uniform vec4 u_materialDiffuse;
-uniform vec4 u_materialSpecular;
-uniform float u_materialShininess;
-uniform bool u_normalIsDirection;
+// u_materialAmbient/Diffuse/Specular/Shininess and u_normalIsDirection are
+// declared by main.fs.glsl and sent for every object by GLObjectUniforms
   )";
 }
 
@@ -87,45 +84,10 @@ std::string BlinnPhongIlluminationModel::getFunctionCall() const
   )";
 }
 
-void BlinnPhongIlluminationModel::setupObjectUniforms(QOpenGLShaderProgram& program, GLComponent& obj) const
+void BlinnPhongIlluminationModel::setupObjectUniforms(QOpenGLShaderProgram& /*program*/, GLComponent& /*obj*/) const
 {
-  auto material = obj.glMaterial();
-
-
-  bool lighting = true;
-  bool normalIsDirection = false;
-
-  if( !material )
-  {
-    int materialAmbientLocation = program.uniformLocation("u_materialAmbient");
-    program.setUniformValue(materialAmbientLocation, 1., 1., 1., 1.);
-
-    int materialDiffuseLocation = program.uniformLocation("u_materialDiffuse");
-    program.setUniformValue(materialDiffuseLocation, 1.,1., 1., 1.);
-
-    int materialSpecularLocation = program.uniformLocation("u_materialSpecular");
-    program.setUniformValue(materialSpecularLocation, 0., 0., 0., 1.);
-
-    int materialShininessLocation = program.uniformLocation("u_materialShininess");
-    program.setUniformValue(materialShininessLocation, 20.f);
-  }
-  else
-  {
-    int materialAmbientLocation = program.uniformLocation("u_materialAmbient");
-    program.setUniformValue(materialAmbientLocation, material->Ambient(0), material->Ambient(1), material->Ambient(2), material->Ambient(3));
-
-    int materialDiffuseLocation = program.uniformLocation("u_materialDiffuse");
-    program.setUniformValue(materialDiffuseLocation, material->Diffuse(0), material->Diffuse(1), material->Diffuse(2), material->Diffuse(3));
-
-    int materialSpecularLocation = program.uniformLocation("u_materialSpecular");
-    program.setUniformValue(materialSpecularLocation, material->Specular(0), material->Specular(1), material->Specular(2), material->Specular(3));
-
-    int materialShininessLocation = program.uniformLocation("u_materialShininess");
-    program.setUniformValue(materialShininessLocation, material->Shininess());
-
-    normalIsDirection = material->renderProperty( Material::NormalIsDirection ) > 0;
-  }
-  program.setUniformValue(program.uniformLocation("u_normalIsDirection"), normalIsDirection);
+  // nothing: the material is sent for every object by
+  // GLObjectUniforms::updateMaterialUniforms()
 }
 
 

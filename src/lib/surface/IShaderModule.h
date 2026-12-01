@@ -176,6 +176,16 @@ namespace anatomist
       virtual EffectPhase phase() const { return EffectPhase::Color; }
 
       /**
+      * \brief True for an effect meant for a whole window only (fog,
+      * depth peeling): added with GLWidgetManager::addWindowShaderModule(),
+      * and not offered per object in the Shader tab.
+      *
+      * Default: true for Output effects, false otherwise.
+      */
+      virtual bool windowOnly() const
+      { return phase() == EffectPhase::Output; }
+
+      /**
       * \brief User-adjustable values of the module (see ShaderParameter).
       *
       * Their uniforms are declared and set by Anatomist. Default: none.
@@ -228,11 +238,14 @@ namespace anatomist
       * Example:
       * \code
       * return R"(
-      * uniform vec4 u_materialDiffuse;
-      * uniform vec4 u_materialSpecular;
-      * uniform float u_materialShininess;
+      * uniform float u_myModule_strength;
+      * uniform vec3 u_myModule_color;
       * )";
       * \endcode
+      *
+      * Do not redeclare the uniforms already declared by the template
+      * (main.fs.glsl), such as the material ones (u_materialAmbient,
+      * u_materialDiffuse...): GLSL refuses a second declaration.
       *
       * See the implementation of \c BlinnPhongIlluminationModel for reference.
       */

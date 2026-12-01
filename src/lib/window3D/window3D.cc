@@ -87,8 +87,7 @@
 #include <aims/mesh/surfaceOperation.h>
 #include <anatomist/object/objectparamselect.h>
 #include <anatomist/surface/dynamicShaderBuilder.h>
-#include <anatomist/primitive/primitive.h>
-#include <anatomist/surface/dynamicShaderBuilder.h>
+#include <anatomist/surface/shaderTypes.h>
 #include <anatomist/primitive/primitive.h>
 #include <aims/resampling/quaternion.h>
 #include <qslider.h>
@@ -3275,6 +3274,11 @@ bool AWindow3D::fog() const
 void AWindow3D::setFog(bool x)
 {
   d->fog = x;
+  // fog is a window shader effect (anatomist.fog), see GLWidgetManager
+  if( x )
+    d->draw->addWindowShaderModule( shadermodules::Fog );
+  else
+    d->draw->removeWindowShaderModule( shadermodules::Fog );
 }
 
 

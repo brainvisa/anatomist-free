@@ -38,6 +38,10 @@
 #include <anatomist/controler/view.h>
 #include <anatomist/primitive/primitiveTypes.h>
 #include <anatomist/window/viewstate.h>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
 
 #ifdef ANA_USE_QOPENGLWIDGET
 #include <QOpenGLWidget>
@@ -268,6 +272,28 @@ namespace anatomist
     void depthPeeling(anatomist::GLPrimitives* pl);
     bool useDepthPeeling() const;
     void setUseDepthPeeling( bool use );
+        /** Window shader effects: modules added to the program of every object
+        drawn in this window, on top of the object's own modules (see
+        IShaderModule, RenderContext::programKey()). Depth peeling and fog
+        are such effects; plugins may add theirs.
+        After a change, the window must be refreshed (AWindow::Refresh()),
+        since the programs change. */
+    const std::set<std::string> & windowShaderModules() const;
+    /** Adds an effect. anatomist.depthPeeling goes through
+        setUseDepthPeeling(), which also creates its layers. */
+    void addWindowShaderModule( const std::string & name );
+    void removeWindowShaderModule( const std::string & name );
+
+    /** Value of a parameter of a window effect: the value set by
+        setWindowShaderParameter(), or else the module default. */
+    std::vector<float> windowShaderParameter( const std::string & module,
+                                              const std::string & parameter )
+      const;
+    /** Sets the value of a parameter of a window effect (an empty value
+        goes back to the default). Takes effect at the next repaint. */
+    void setWindowShaderParameter( const std::string & module,
+                                   const std::string & parameter,
+                                   const std::vector<float> & value );
     int nbLayers() const;
     void setNbLayers( int n );
     int currentLayer() const;

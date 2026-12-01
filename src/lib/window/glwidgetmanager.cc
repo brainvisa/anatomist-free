@@ -63,6 +63,8 @@
 
 #include <cartobase/config/paths.h>
 #include <anatomist/surface/shaderProgramCache.h>
+#include <anatomist/surface/shaderModuleRegistry.h>
+#include <anatomist/surface/shaderTypes.h>
 #include <QOpenGLTexture>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFramebufferObjectFormat>
@@ -232,6 +234,11 @@ struct GLWidgetManager::Private
   int recordHeight;
 
   bool useDepthPeeling;
+  // window shader effects (depth peeling, fog, plugin effects), and the
+  // values of their parameters: module -> parameter -> values
+  std::set<std::string> windowModules;
+  std::map<std::string, std::map<std::string, std::vector<float> > >
+    windowParameters;
   std::vector<QOpenGLFramebufferObject*> fbos;
   std::vector<QOpenGLTexture*> depthTextures;
   std::vector<QOpenGLTexture*> keyTextures;
@@ -2874,6 +2881,13 @@ void GLWidgetManager::setUseDepthPeeling( bool use )
     _pd->useDepthPeeling = use;
   else
     _pd->useDepthPeeling = false;
+
+  // depth peeling is a window shader effect: keep the effect list in sync
+  if( _pd->useDepthPeeling )
+    _pd->windowModules.insert( shadermodules::DepthPeeling );
+  else
+    _pd->windowModules.erase( shadermodules::DepthPeeling );
+
   if( _pd->useDepthPeeling != old )
   {
     clearTexturesAndFBOs();
@@ -2881,6 +2895,71 @@ void GLWidgetManager::setUseDepthPeeling( bool use )
     initFBOs();
     createFullScreenQuad();
   }
+}
+
+
+const std::set<std::string> & GLWidgetManager::windowShaderModules() const
+{
+  return _pd->windowModules;
+}
+
+
+void GLWidgetManager::addWindowShaderModule( const std::string & name )
+{
+  // depth peeling also needs its layers: go through setUseDepthPeeling()
+  if( name == shadermodules::DepthPeeling )
+    setUseDepthPeeling( true );
+  else
+    _pd->windowModules.insert( name );
+}
+
+
+void GLWidgetManager::removeWindowShaderModule( const std::string & name )
+{
+  if( name == shadermodules::DepthPeeling )
+    setUseDepthPeeling( false );
+  else
+    _pd->windowModules.erase( name );
+}
+
+
+std::vector<float> GLWidgetManager::windowShaderParameter(
+  const std::string & module, const std::string & parameter ) const
+{
+  auto im = _pd->windowParameters.find( module );
+  if( im != _pd->windowParameters.end() )
+  {
+    auto ip = im->second.find( parameter );
+    if( ip != im->second.end() )
+      return ip->second;
+  }
+
+  // not set on this window: default declared by the module
+  carto::rc_ptr<IShaderModule> mod = ShaderModuleRegistry::module( module );
+  if( !mod.isNull() )
+    for( const ShaderParameter & p : mod->parameters() )
+      if( p.name == parameter )
+        return p.defaultValue;
+  return std::vector<float>();
+}
+
+
+void GLWidgetManager::setWindowShaderParameter(
+  const std::string & module, const std::string & parameter,
+  const std::vector<float> & value )
+{
+  if( value.empty() )
+  {
+    auto im = _pd->windowParameters.find( module );
+    if( im != _pd->windowParameters.end() )
+    {
+      im->second.erase( parameter );
+      if( im->second.empty() )
+        _pd->windowParameters.erase( im );
+    }
+  }
+  else
+    _pd->windowParameters[ module ][ parameter ] = value;
 }
 
 int GLWidgetManager::nbLayers() const

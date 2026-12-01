@@ -94,6 +94,7 @@ set( _headers
     commands/cServer.h
     commands/cSetControl.h
     commands/cSetMaterial.h
+    commands/cSetShader.h
     commands/cSetObjectPalette.h
     commands/cShowObject.h
     commands/cSliceParams.h
@@ -363,6 +364,7 @@ set( _sources
     commands/cServer.cc
     commands/cSetControl.cc
     commands/cSetMaterial.cc
+    commands/cSetShader.cc
     commands/cSetObjectPalette.cc
     commands/cShowObject.cc
     commands/cSliceParams.cc

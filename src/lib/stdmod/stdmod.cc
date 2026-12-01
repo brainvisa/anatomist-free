@@ -103,6 +103,7 @@
 #include <anatomist/commands/cServer.h>
 #include <anatomist/commands/cSetControl.h>
 #include <anatomist/commands/cSetMaterial.h>
+#include <anatomist/commands/cSetShader.h>
 #include <anatomist/commands/cSetObjectPalette.h>
 #include <anatomist/commands/cShowObject.h>
 #include <anatomist/commands/cSliceParams.h>
@@ -287,6 +288,7 @@ void StdModule::actionsDeclaration()
   ServerCommand::initSyntax();
   SetControlCommand::initSyntax();
   SetMaterialCommand::initSyntax();
+  SetShaderCommand::initSyntax();
   SetObjectPaletteCommand::initSyntax();
   ShowObjectCommand::initSyntax();
   SliceParamsCommand::initSyntax();

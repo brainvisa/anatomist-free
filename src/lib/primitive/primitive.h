@@ -51,6 +51,7 @@ namespace anatomist
   class GLComponent;
   class ViewState;
   class AObject;
+  class Material;
 
   /** OpenGL item (display list, texture, ...) with reference counter and 
       cleanup upon destruction */
@@ -199,6 +200,8 @@ namespace anatomist
     virtual ~GLSceneUniforms();
     virtual void callList() const;
   private:
+    /// sets the uniforms of the parameters of a window effect
+    void updateWindowParameterUniforms() const;
     carto::rc_ptr<IShaderModule> _module;
     carto::rc_ptr<QOpenGLShaderProgram> _shader;
     GLWidgetManager* _scene;
@@ -238,6 +241,9 @@ namespace anatomist
   private:
     void updateObjectClipUniforms() const;
     /// sets the uniforms of the parameters declared by the module
+    /// sends u_materialAmbient/Diffuse/Specular/Shininess and
+    /// u_normalIsDirection (defaults if mat is null)
+    void updateMaterialUniforms( const Material *mat ) const;
     void updateParameterUniforms() const;
     carto::rc_ptr<IShaderModule> _module;
     carto::rc_ptr<QOpenGLShaderProgram> _shader;
