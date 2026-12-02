@@ -22,6 +22,21 @@
 using namespace anatomist;
 
 
+namespace
+{
+  /* View state an object is drawn with: 2D objects in a 2D (slice) window,
+     or 2D-only objects, are drawn as slices. */
+  carto::rc_ptr<ViewState> objectViewState(
+    AWindow3D *window, AObject *obj, ViewState::glSelectRenderMode selectmode )
+  {
+    bool slice = obj->Is2DObject()
+      && ( window->viewType() != AWindow3D::ThreeD || !obj->Is3DObject() );
+    // explicit: works whether viewState() returns an rc_ptr or a pointer
+    return carto::rc_ptr<ViewState>( window->viewState( slice, selectmode ) );
+  }
+}
+
+
 struct RenderContext::Private
 {
   Private(AWindow3D* win, GLWidgetManager* widgetManager);
@@ -199,9 +214,7 @@ bool RenderContext::updateObject(carto::shared_ptr<AObject> obj, PrimList* pl,
 
   GLPrimitives gp;
   if(!pl) pl = d->currentPrimitives;
-  bool slice = obj->Is2DObject()
-    && ( d->window->viewType() != AWindow3D::ThreeD || !obj->Is3DObject() );
-  d->vs = d->window->viewState( slice, selectmode );
+  d->vs = objectViewState( d->window, obj.get(), selectmode );
 
   success |= obj->render(*pl, *this);
 
@@ -267,10 +280,14 @@ bool RenderContext::renderObject( DrawableGroups & drawables, RenderMode mode,
       ++d->drawIndex;
       unsigned drawIndex = d->drawIndex
         + ( mode == RenderMode::TemporaryOnly ? 0x40000000u : 0u );
+      // the view state is needed by GLObjectUniforms (object textures, plugin
+      // hook), which is queued before the object primitives: compute it now
+      carto::rc_ptr<ViewState> vs
+        = objectViewState( d->window, obj.get(), selectmode );
       for( const auto & module : shaderModules )
         d->currentPrimitives->push_back( carto::rc_ptr<GLItem>(
           new GLObjectUniforms( module, d->currentProgram, obj.get(),
-                                d->objectClipPlanes, drawIndex ) ) );
+                                d->objectClipPlanes, drawIndex, vs ) ) );
 
       success |= updateObject( obj, 0, selectmode );
     }

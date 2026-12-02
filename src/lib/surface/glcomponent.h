@@ -245,7 +245,23 @@ namespace anatomist
     virtual std::string glGeometryShaderTemplate() const; //empty = no geometry shader
     virtual bool glGeometryShaderEnabled() const;
     virtual void setGeometryShaderEnabled(bool enabled);
-    virtual void updateObjectUniforms(QOpenGLShaderProgram* shader){};
+     /**
+    * \brief Sets the object's own uniforms, at each draw, with its program
+    * bound (called by GLObjectUniforms, after the generic uniforms and before
+    * the module parameters).
+    *
+    * \param vs view the object is drawn in (window, slice, time...): lets an
+    * object send data that depends on the window.
+    *
+    * The default implementation calls the version without ViewState, so
+    * existing overrides of that one keep working.
+    */
+    virtual void updateObjectUniforms( QOpenGLShaderProgram* shader,
+                                       const ViewState & vs )
+    { updateObjectUniforms( shader ); }
+
+    /// \deprecated Use updateObjectUniforms( shader, vs ).
+    virtual void updateObjectUniforms( QOpenGLShaderProgram* shader ) {}
 
     virtual unsigned glNumVertex( const ViewState & ) const;
     virtual const GLfloat* glVertexArray( const ViewState & ) const;

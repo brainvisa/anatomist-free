@@ -327,7 +327,7 @@ Anatomist provides six modules; all but two are `.glsl` files in `shaders/module
 | `anatomist.fog` | Effect, Atmosphere | `.glsl` | `density`, `color` | Window effect, toggled by the fog button; colour follows the background. |
 | `anatomist.depthPeeling` | Effect, Output | C++ | none | Window effect, toggled by the depth peeling button. |
 
-The `test.*` modules (tint, inflate, shrink, toon, stripes, rim, depthfog, wobble, filetint) are test code, not part of this list. Still to consider: isolines on texture values, and screen-space effects (Eye-Dome Lighting, SSAO) that need a post-processing pass the module system does not provide.
+The `test.*` modules (tint, inflate, shrink, stripes, rim, depthfog, wobble, filetint) are test code, not part of this list. Still to consider: isolines on texture values, and screen-space effects (Eye-Dome Lighting, SSAO) that need a post-processing pass the module system does not provide.
 
 ## Uniforms available to every module
 
@@ -347,7 +347,7 @@ A module reads these uniforms directly: the templates declare them and Anatomist
 
 The lights come from the OpenGL compatibility built-ins (`gl_LightSource[0]`, `gl_LightModel`), which every stage can read without declaring them. A vertex or geometry module that needs a fragment-only uniform (the material, for instance) declares it in its own stage: each stage is a separate compilation unit, so there is no conflict.
 
-A value that has to be **computed** from the object (a bounding box, a statistic, a matrix) still needs C++: `setupObjectUniforms()` in a C++ module, or `GLComponent::updateObjectUniforms()` in the object class. `test_toon.glsl` is the reference for a file illumination model reading the material.
+A value that has to be **computed** from the object (a bounding box, a statistic, a matrix) still needs C++: `setupObjectUniforms()` in a C++ module, or `GLComponent::updateObjectUniforms()`.
 
 ## Legacy OpenGL state, lighting and reserved resources
 

@@ -553,7 +553,7 @@ void GLSceneUniforms::callList() const
     
 }
 
-GLObjectUniforms::GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes, unsigned drawIndex) : GLItem(),_module(shaderModule), _shader(glShader), _obj(obj), _objectClipPlanes(objectClipPlanes), _drawIndex(drawIndex)
+GLObjectUniforms::GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes, unsigned drawIndex, carto::rc_ptr<ViewState> viewState) : GLItem(),_module(shaderModule), _shader(glShader), _obj(obj), _objectClipPlanes(objectClipPlanes), _drawIndex(drawIndex), _viewState(viewState)
 {
   _glObj = obj->glAPI();
 }
@@ -612,7 +612,10 @@ void GLObjectUniforms::callList() const
   // set it and did not reset it would leave this one unlit
   ctx->functions()->glVertexAttrib1f( shaderattributes::Unlit, 0.f );
 
-  ViewState vs; // jordan - how to pass viewstate?
+  // view the object is drawn in, given by RenderContext; a default one if
+  // none (GLObjectUniforms built elsewhere)
+  ViewState defaultVs;
+  const ViewState & vs = _viewState.isNull() ? defaultVs : *_viewState;
   const unsigned maxSamplers = 8;
 
   UniformsLocations locations;
@@ -653,7 +656,7 @@ void GLObjectUniforms::callList() const
   if( drawIndexLoc >= 0 )
     _shader->setUniformValue( drawIndexLoc, (GLint) _drawIndex );
 
-  _obj->glAPI()->updateObjectUniforms(_shader.get());
+  _obj->glAPI()->updateObjectUniforms(_shader.get(), vs);
 
   if(_module)
   {
@@ -921,3 +924,5 @@ void GLItemList::callList() const
 GLNoExecItemList::~GLNoExecItemList()
 {
 }
+
+

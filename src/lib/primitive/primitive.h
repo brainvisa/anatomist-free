@@ -39,6 +39,9 @@
 #include <cartobase/smart/sharedptr.h>
 #include <QOpenGLShaderProgram>
 #include <anatomist/surface/IShaderModule.h>
+// complete type needed: carto::rc_ptr<ViewState> member (rc_ptr derives
+// from its pointee through RefConstruction)
+#include <anatomist/window/viewstate.h>
 #include <aims/resampling/quaternion.h>
 
 #include <list>
@@ -232,7 +235,12 @@ namespace anatomist
       std::vector<int> textureDim;
     };
 
-  GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes = std::vector<Point4df>(), unsigned drawIndex = 0);
+  /**
+    * \param viewState view the object is drawn in (window, slice, time...):
+    * used for the object textures and passed to
+    * GLComponent::updateObjectUniforms(). Null: a default ViewState.
+    */
+    GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes = std::vector<Point4df>(), unsigned drawIndex = 0, carto::rc_ptr<ViewState> viewState = carto::rc_ptr<ViewState>());
     virtual ~GLObjectUniforms();
     virtual void callList() const;
     virtual void getUniformsLocations(UniformsLocations & locations) const;
@@ -251,6 +259,7 @@ namespace anatomist
     GLComponent* _glObj;
     std::vector<Point4df> _objectClipPlanes;
     unsigned _drawIndex;
+    carto::rc_ptr<ViewState> _viewState;
   };
 
 }
