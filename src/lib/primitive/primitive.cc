@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <anatomist/surface/IShaderModule.h>
 #include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QSurfaceFormat>
 #include <QVector2D>
 #include <QVector3D>
@@ -607,6 +608,10 @@ void GLObjectUniforms::callList() const
       return;
   }
 
+  // the "no lighting" vertex attribute is GL state: a previous object that
+  // set it and did not reset it would leave this one unlit
+  ctx->functions()->glVertexAttrib1f( shaderattributes::Unlit, 0.f );
+
   ViewState vs; // jordan - how to pass viewstate?
   const unsigned maxSamplers = 8;
 
@@ -859,7 +864,7 @@ void GLObjectUniforms::updateTextureUniforms(const UniformsLocations& locations,
   if(locations.nbTexture[1] >=0)
     _shader->setUniformValue(locations.nbTexture[1], (int) data.texUnits2D.size());
   if(locations.nbTexture[2] >=0)
-    _shader->setUniformValue(locations.nbTexture[2], (int) data.texUnits2D.size());
+    _shader->setUniformValue(locations.nbTexture[2], (int) data.texUnits3D.size());
 
   auto fillWithFreeUnit = [&](std::vector<GLint>& v)
   {

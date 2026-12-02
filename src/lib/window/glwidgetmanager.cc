@@ -285,7 +285,7 @@ GLWidgetManager::Private::Private()
     transparentBackground( true ), backgroundAlpha( 128 ),
     mouseX( 0 ), mouseY( 0 ), resized(false), saveInProgress( false ),
     cameraChanged( true ), recordWidth( 0 ), recordHeight( 0 ), useDepthPeeling(false), nbLayers(8),
-    currentLayer(0), peelTargetFbo(0) ,fullScreenQuadList(0), depthPeelingUnitTexture(7), isSelectionPass(false), isFlatShading(false), isOutlinedRendering(false), uniformOutlinedRendering(false)
+    currentLayer(0), peelTargetFbo(0) ,fullScreenQuadList(0), depthPeelingUnitTexture( textureunits::DepthPeeling ), isSelectionPass(false), isFlatShading(false), isOutlinedRendering(false), uniformOutlinedRendering(false)
 #ifdef ANA_USE_QOPENGLWIDGET
     ,
     z_framebuffer( 0 ), z_renderbuffer( 0 ),
@@ -2986,10 +2986,10 @@ int GLWidgetManager::depthPeelingUnitTexture() const
 
 void GLWidgetManager::setDepthPeelingUnitTexture( int unit )
 {
-  if( unit < 0 )
-    unit = 0;
-  if( unit > 7 )
-    unit = 7;
+  // keep it (and the key unit, just below) away from the object texture
+  // units and their filler samplers, see anatomist::textureunits
+  if( unit <= textureunits::LastPlugin + 1 )
+    unit = textureunits::DepthPeeling;
   _pd->depthPeelingUnitTexture = unit;
 }
 

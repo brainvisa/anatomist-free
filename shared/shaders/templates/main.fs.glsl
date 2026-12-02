@@ -4,6 +4,7 @@ in VertexData {
     vec4 v_color;
     vec3 v_normal;
     flat vec3 v_normalFlat;
+    flat float v_unlit;
     vec3 v_texcoord[MAX_TEXTURE_UNITS];
     vec4 v_eyeVertexPosition;
     vec3 v_directionLight;
@@ -258,7 +259,9 @@ void main()
     vec3 objNormal = normalize(inverse(gl_NormalMatrix) * normal);
     color.rgb = abs(objNormal);
   }
-  if(u_lightingEnabled)
+  // lit only if both the material (u_lightingEnabled) and the drawing code
+  // (a_unlit, see anatomist::shaderattributes::Unlit) allow it
+  if(u_lightingEnabled && v_unlit < 0.5)
   {
     {Illumination Model Call}
   }

@@ -64,6 +64,59 @@ namespace anatomist
   }
 
   /**
+  * \namespace shaderattributes
+  * \brief Vertex attributes bound to the same location in every program.
+  *
+  * dynamicShaderBuilder binds them before linking, so a plugin can set them
+  * with glVertexAttrib*() inside a display list, whatever the program used
+  * when the list is called. Locations 0-5 and 8-15 alias the classic
+  * attributes (gl_Vertex, gl_Normal, gl_Color, gl_MultiTexCoordN...) on
+  * some drivers: only 6 and 7 are free.
+  */
+  namespace shaderattributes
+  {
+    /**
+    * \brief "No lighting" flag: 1 disables the illumination model for the
+    * vertices that follow, 0 (default) leaves it to the object material.
+    *
+    * Combined with the material RenderLighting property: lit only if both
+    * allow it. Replaces glDisable( GL_LIGHTING ) / glEnable( GL_LIGHTING )
+    * around parts of an object (bounding box lines...):
+    * \code
+    * glVertexAttrib1f( anatomist::shaderattributes::Unlit, 1.f );
+    * glBegin( GL_LINES ); ... glEnd();
+    * glVertexAttrib1f( anatomist::shaderattributes::Unlit, 0.f );
+    * \endcode
+    * Anatomist resets it to 0 before each object.
+    */
+    constexpr unsigned Unlit = 6;
+    /// GLSL name of the Unlit attribute (in main.vs.glsl).
+    constexpr const char * UnlitName = "a_unlit";
+  }
+
+  /**
+  * \namespace textureunits
+  * \brief Texture units reserved outside the object textures.
+  *
+  * Object textures take the units of their textures (0, 1, 2...), and
+  * GLObjectUniforms points the unused 1D/2D/3D samplers at the next free
+  * units. Everything else stays far above, so that two sampler types never
+  * share a unit (GL_INVALID_OPERATION at draw time). OpenGL 3.3 guarantees
+  * at least 48 units (GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS).
+  */
+  namespace textureunits
+  {
+    /// First unit a plugin may use for its own textures (see
+    /// GLComponent::updateObjectUniforms()).
+    constexpr int FirstPlugin = 16;
+    /// Last unit a plugin may use.
+    constexpr int LastPlugin  = 45;
+    /// Depth peeling: previous depth texture; the key texture is on the
+    /// unit just below (GLWidgetManager::depthPeelingKeyUnitTexture()).
+    constexpr int DepthPeeling = 47;
+  }
+
+  /**
   * \enum ShaderKind
   * \brief Role of a shader module in a program.
   */

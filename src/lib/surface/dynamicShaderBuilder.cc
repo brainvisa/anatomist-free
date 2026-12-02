@@ -379,6 +379,11 @@ carto::rc_ptr<QOpenGLShaderProgram> dynamicShaderBuilder::initShader(
                  ShaderStage::Fragment ) )
     return carto::rc_ptr<QOpenGLShaderProgram>();
 
+  // fixed locations for the attributes plugins set inside display lists
+  // (see shaderattributes); harmless if the program does not declare them
+  program->bindAttributeLocation( shaderattributes::UnlitName,
+                                  shaderattributes::Unlit );
+
   if( !program->link() )
   {
     cerr << "Shader link error (" << vsTemplate << ", " << fsTemplate

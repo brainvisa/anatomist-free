@@ -9,6 +9,7 @@ in VertexData
   vec4 v_color;
   vec3 v_normal;
   flat vec3 v_normalFlat;
+  flat float v_unlit;
   vec3 v_texcoord[MAX_TEXTURE_UNITS];
   vec4 v_eyeVertexPosition;
   vec3 v_directionLight;
@@ -20,6 +21,7 @@ out VertexData
   vec4 v_color;
   vec3 v_normal;
   flat vec3 v_normalFlat;
+  flat float v_unlit;
   vec3 v_texcoord[MAX_TEXTURE_UNITS];
   vec4 v_eyeVertexPosition;
   vec3 v_directionLight;
@@ -61,6 +63,7 @@ void emitFull(int s, float zoneVal)
   v_color             = gs_in[s].v_color;
   v_normal            = gs_in[s].v_normal;
   v_normalFlat        = v_normal;
+  v_unlit             = gs_in[0].v_unlit;
   v_eyeVertexPosition = gs_in[s].v_eyeVertexPosition;
   v_directionLight    = gs_in[s].v_directionLight;
   for(int t = 0; t < MAX_TEXTURE_UNITS; ++t)
@@ -85,6 +88,7 @@ void emitMid(int i, int j, float zoneVal)
   v_color             = 0.5 * (gs_in[i].v_color + gs_in[j].v_color);
   v_normal            = normalize(gs_in[i].v_normal + gs_in[j].v_normal);
   v_normalFlat        = v_normal;
+  v_unlit             = gs_in[0].v_unlit;
   v_eyeVertexPosition = 0.5 * (gs_in[i].v_eyeVertexPosition + gs_in[j].v_eyeVertexPosition);
   v_directionLight    = gs_in[0].v_directionLight;
   for(int t = 0; t < MAX_TEXTURE_UNITS; ++t)
@@ -109,6 +113,7 @@ void emitCenter(float zoneVal)
   v_color             = (gs_in[0].v_color + gs_in[1].v_color + gs_in[2].v_color) / 3.0;
   v_normal            = normalize(gs_in[0].v_normal + gs_in[1].v_normal + gs_in[2].v_normal);
   v_normalFlat        = v_normal;
+  v_unlit             = gs_in[0].v_unlit;
   v_eyeVertexPosition = (gs_in[0].v_eyeVertexPosition + gs_in[1].v_eyeVertexPosition
                          + gs_in[2].v_eyeVertexPosition) / 3.0;
   v_directionLight    = gs_in[0].v_directionLight;
