@@ -239,6 +239,8 @@ Generic uniforms (textures, clip planes, material, draw index; see Uniforms avai
 - **Clip planes.** Anatomist enables `GL_CLIP_DISTANCE0` to `7` for all objects, so your vertex (or geometry) shader must write all 8 `gl_ClipDistance`; otherwise parts of the object may vanish at random. Reuse the code of `main.vs.glsl` and its uniforms `u_activeClipPlanes`, `u_clipPlane0`, `u_clipPlane1`, `u_nbObjectClipPlanes`, `u_objectClipPlanes[6]`. Write `1.0` for a plane you ignore.
 - **Fragment output.** Declare `layout(location = 0) out vec4 fragColor;` and do not use `gl_FragColor`: during depth peeling, output `location = 1` is reserved to Anatomist.
 - **Geometry shader.** If you have one, copy `gl_PrimitiveID = gl_PrimitiveIDIn;` before each `EmitVertex()`.
+- **Shared stage interface.** If you replace only some stages and keep Anatomist's others (your vertex shader with `main.fs.glsl`, say), your `VertexData` block must match ours member for member, including `flat float v_unlit;` (write `v_unlit = a_unlit;` or `0.0`); otherwise the link fails.
+- **Reserved resources.** Leave attribute location 6, texture units 46–47 and fragment output location 1 to Anatomist (see Legacy OpenGL state, lighting and reserved resources).
 
 ### 4. The depth peeling contract
 
@@ -276,7 +278,7 @@ Without these placeholders, a transparent object is drawn in every layer and loo
 
 Your objects are drawn by the default program (`main.*.glsl` templates and Blinn-Phong), with depth peeling and clip planes: recompiling is enough.
 
-Check the rendering by eye: OpenGL state set inside your display lists (`glDisable(GL_LIGHTING)`, `glTexEnv`, `glLineStipple`, `glFog`…) is not necessarily honored by the shaders, which read what Anatomist passes as uniforms (`Material`, textures, light 0).
+Check the rendering by eye: OpenGL state set inside your display lists is not necessarily honored by the shaders, which read what Anatomist passes as uniforms (`Material`, textures, light 0). Lighting, colour and transparency have exact replacements: see Legacy OpenGL state, lighting and reserved resources. Other state (`glTexEnv`, `glLineStipple`, `glFog`…) is ignored.
 
 ```bash
 grep -rn -E "glDisable\(GL_LIGHTING|glTexEnv|glLineStipple|glFog" .
@@ -346,6 +348,41 @@ A module reads these uniforms directly: the templates declare them and Anatomist
 The lights come from the OpenGL compatibility built-ins (`gl_LightSource[0]`, `gl_LightModel`), which every stage can read without declaring them. A vertex or geometry module that needs a fragment-only uniform (the material, for instance) declares it in its own stage: each stage is a separate compilation unit, so there is no conflict.
 
 A value that has to be **computed** from the object (a bounding box, a statistic, a matrix) still needs C++: `setupObjectUniforms()` in a C++ module, or `GLComponent::updateObjectUniforms()` in the object class. `test_toon.glsl` is the reference for a file illumination model reading the material.
+
+## Legacy OpenGL state, lighting and reserved resources
+
+Objects that draw with classic OpenGL calls (case A) work unchanged, but fixed-function state no longer decides lighting, colour or transparency. Each has a replacement.
+
+| Old OpenGL code | Anatomist 7 | Scope |
+| --- | --- | --- |
+| `glEnable/glDisable(GL_LIGHTING)`, `GL_LIGHT0` | Material property `RenderLighting` (-1 default and 1: lit, 0: unlit) | whole object, set by the user or the object |
+| `glDisable(GL_LIGHTING)` around part of a drawing | `glVertexAttrib1f( anatomist::shaderattributes::Unlit, 1.f )` before, `0.f` after; compiled into display lists | part of an object |
+| `glColorMaterial`, `GL_COLOR_MATERIAL` | `glColor` gives the base (diffuse) colour; ambient, specular and shininess come from the `Material` | whole object |
+| `glMaterial*` | `Material` (`SetDiffuse`, `SetSpecular`, `SetShininess`…), sent as `u_material*` | whole object |
+| Alpha of `glColor4f` | Transparency is decided by `AObject::isTransparent()`: material opacity below 1 (`Material::IsBlended()`) or a transparent palette. An alpha in `glColor` alone is drawn, but the object is not sorted as transparent | whole object |
+
+Lit only if both allow it: the material (`u_lightingEnabled`) and the drawing code (`a_unlit`). Normals use `gl_NormalMatrix`, so non-uniform scaling (`glScaled`) is lit correctly. Anatomist resets `a_unlit` to 0 before each object.
+
+```cpp
+// bounding box lines inside a lit object
+glVertexAttrib1f( anatomist::shaderattributes::Unlit, 1.f );
+glBegin( GL_LINES );
+// ...
+glEnd();
+glVertexAttrib1f( anatomist::shaderattributes::Unlit, 0.f );
+```
+
+**Reserved resources**, the same in every program Anatomist builds:
+
+| Resource | Use | Constant |
+| --- | --- | --- |
+| Vertex attribute location 6 | `a_unlit` | `shaderattributes::Unlit` |
+| Texture units of the object textures, plus the next 3 | object textures and unused sampler placeholders | — |
+| Texture units 16–45 | free for plugins (bind in `GLComponent::updateObjectUniforms()`) | `textureunits::FirstPlugin`, `LastPlugin` |
+| Texture units 46–47 | depth peeling (key, previous depth) | `textureunits::DepthPeeling` |
+| Fragment output location 1 | depth peeling key | — |
+
+Attribute locations 0–5 and 8–15 alias the classic attributes (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoordN`) on some drivers; 7 is the only other free one.
 
 ## Window effects
 
@@ -443,6 +480,9 @@ Everything in cases A to E works today; the items marked planned will add a user
 | Hot reload of module files and templates | Available | Faster shader development |
 | Window effect list (depth peeling, fog as `anatomist.fog`) | Available | A plugin effect can apply to a whole window |
 | Window-only modules (scope=window, hidden from the object Shader tab) | Available | Cleaner effect list |
+| Per-part lighting switch (a\_unlit, attribute location 6) | Available | Replaces glDisable(GL\_LIGHTING) inside display lists |
+| Reserved texture units (plugins 16–45, depth peeling 46–47) | Available | Plugin textures without sampler conflicts |
+| Normals with gl\_NormalMatrix | Available | Correct lighting under non-uniform scaling |
 | Saving modules and parameters in `.minf` | To decide | File format commitment |
 | Python bindings (`.sip`) | To do | Python plugins |
 
