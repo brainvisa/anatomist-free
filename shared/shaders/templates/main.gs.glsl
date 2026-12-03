@@ -2,7 +2,10 @@
 #define MAX_CLIP_DISTANCES 8
 
 layout(triangles) in;
-layout(triangle_strip, max_vertices = 18) out;
+// 12 = worst case (3 zones, one 4-vertex strip each). The output buffer
+// is sized for max_vertices on every invocation, even when a triangle emits
+// only 3 vertices: keep it as low as possible (it was 18).
+layout(triangle_strip, max_vertices = 12) out;
 
 in VertexData
 {
@@ -147,6 +150,9 @@ void main()
   }
   else if(nChanges == 2)
   {
+    // one vertex (solo) in its own zone: a corner triangle for it, and a
+    // quad (one 4-vertex strip) for the zone of the two others.
+    // (solo, a, b) keep the cyclic order of the input, hence its winding.
     int solo, a, b;
     float vSolo, vOther;
     if      (!e12) { solo=0; a=1; b=2; vSolo=v0; vOther=v1; }
@@ -158,44 +164,33 @@ void main()
     emitMid(solo, b, vSolo);
     EndPrimitive();
 
-    emitFull(a,       vOther);
-    emitMid(solo, b,  vOther);
-    emitMid(solo, a,  vOther);   
-    EndPrimitive();
-
-
-    emitFull(a,       vOther);
-    emitFull(b,       vOther);
-    emitMid(solo, b,  vOther);
+    // quad a, b, mid(solo,b), mid(solo,a) as a strip
+    emitFull(a, vOther);
+    emitFull(b, vOther);
+    emitMid(solo, a, vOther);
+    emitMid(solo, b, vOther);
     EndPrimitive();
   }
   else
   {
+    // three zones: around each vertex k, the quad
+    // k, mid(k,k+1), center, mid(k+2,k), as one 4-vertex strip
     emitFull(0, v0);
     emitMid(0, 1, v0);
-    emitCenter(v0);
-    EndPrimitive();
-    emitFull(0, v0);
-    emitCenter(v0);
     emitMid(2, 0, v0);
+    emitCenter(v0);
     EndPrimitive();
 
     emitFull(1, v1);
     emitMid(1, 2, v1);
-    emitCenter(v1);
-    EndPrimitive();
-    emitFull(1, v1);
-    emitCenter(v1);
     emitMid(0, 1, v1);
+    emitCenter(v1);
     EndPrimitive();
 
     emitFull(2, v2);
     emitMid(2, 0, v2);
-    emitCenter(v2);
-    EndPrimitive();
-    emitFull(2, v2);
-    emitCenter(v2);
     emitMid(1, 2, v2);
+    emitCenter(v2);
     EndPrimitive();
   }
 }
