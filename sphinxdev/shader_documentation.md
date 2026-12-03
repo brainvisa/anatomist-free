@@ -241,6 +241,7 @@ Generic uniforms (textures, clip planes, material, draw index; see Uniforms avai
 - **Geometry shader.** If you have one, copy `gl_PrimitiveID = gl_PrimitiveIDIn;` before each `EmitVertex()`.
 - **Shared stage interface.** If you replace only some stages and keep Anatomist's others (your vertex shader with `main.fs.glsl`, say), your `VertexData` block must match ours member for member, including `flat float v_unlit;` (write `v_unlit = a_unlit;` or `0.0`); otherwise the link fails.
 - **Reserved resources.** Leave attribute location 6, texture units 46–47 and fragment output location 1 to Anatomist (see Legacy OpenGL state, lighting and reserved resources).
+- **Placeholders only where they go.** The builder replaces `{Effect …}` and `{Illumination Model …}` everywhere in the file, comments included: never write a placeholder anywhere else, not even in a comment.
 
 ### 4. The depth peeling contract
 
@@ -271,6 +272,8 @@ Without these placeholders, a transparent object is drawn in every layer and loo
   #define PEEL_DEPTH rayDepth
   {Effect Call}
 ```
+
+`volume.fs.glsl` (the `VObject` volume rendering) is the reference implementation: it discards empty rays (otherwise the proxy box hides what is behind it and uses a depth peeling layer), writes the depth of its first visible sample through `PEEL_DEPTH`, and defines as globals the template variables effects read (`v_eyeVertexPosition`, `normal`), filled before `{Effect Call}`, so that fog and other effects apply to volumes.
 
 ## Cases A, D and E
 
@@ -327,7 +330,7 @@ Anatomist provides six modules; all but two are `.glsl` files in `shaders/module
 | `anatomist.fog` | Effect, Atmosphere | `.glsl` | `density`, `color` | Window effect, toggled by the fog button; colour follows the background. |
 | `anatomist.depthPeeling` | Effect, Output | C++ | none | Window effect, toggled by the depth peeling button. |
 
-The `test.*` modules (tint, inflate, shrink, stripes, rim, depthfog, wobble, filetint) are test code, not part of this list. Still to consider: isolines on texture values, and screen-space effects (Eye-Dome Lighting, SSAO) that need a post-processing pass the module system does not provide.
+The `test.*` modules (tint, inflate, shrink, toon, stripes, rim, depthfog, wobble, filetint) are test code, not part of this list. Still to consider: isolines on texture values, and screen-space effects (Eye-Dome Lighting, SSAO) that need a post-processing pass the module system does not provide.
 
 ## Uniforms available to every module
 
@@ -347,7 +350,7 @@ A module reads these uniforms directly: the templates declare them and Anatomist
 
 The lights come from the OpenGL compatibility built-ins (`gl_LightSource[0]`, `gl_LightModel`), which every stage can read without declaring them. A vertex or geometry module that needs a fragment-only uniform (the material, for instance) declares it in its own stage: each stage is a separate compilation unit, so there is no conflict.
 
-A value that has to be **computed** from the object (a bounding box, a statistic, a matrix) still needs C++: `setupObjectUniforms()` in a C++ module, or `GLComponent::updateObjectUniforms()`.
+A value that has to be **computed** from the object (a bounding box, a statistic, a matrix) still needs C++: `setupObjectUniforms()` in a C++ module, or `GLComponent::updateObjectUniforms( shader, viewState )` in the object class. That hook is called once per object at each draw, with its program bound, and receives the view it is drawn in (window, slice, time), so data that depends on the window is possible; the old overload without `ViewState` is still called by default. `test_toon.glsl` is the reference for a file illumination model reading the material.
 
 ## Legacy OpenGL state, lighting and reserved resources
 
@@ -378,11 +381,32 @@ glVertexAttrib1f( anatomist::shaderattributes::Unlit, 0.f );
 | --- | --- | --- |
 | Vertex attribute location 6 | `a_unlit` | `shaderattributes::Unlit` |
 | Texture units of the object textures, plus the next 3 | object textures and unused sampler placeholders | — |
-| Texture units 16–45 | free for plugins (bind in `GLComponent::updateObjectUniforms()`) | `textureunits::FirstPlugin`, `LastPlugin` |
+| Texture units 16–45 | free for plugins, handed out per object by `textureunits::allocate()` (see Plugin textures) | `textureunits::FirstPlugin`, `LastPlugin` |
 | Texture units 46–47 | depth peeling (key, previous depth) | `textureunits::DepthPeeling` |
 | Fragment output location 1 | depth peeling key | — |
 
 Attribute locations 0–5 and 8–15 alias the classic attributes (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoordN`) on some drivers; 7 is the only other free one.
+
+### Plugin textures
+
+A texture unit only matters during one draw, so plugins on different objects can use the same unit. They clash only on **the same object**: two modules, or a module and the object's hook, binding a texture for the same draw. Ask Anatomist for a unit instead of picking one:
+
+```cpp
+int unit = anatomist::textureunits::allocate();   // 16 to 45, -1 if none left
+if( unit >= 0 )
+{
+  glActiveTexture( GL_TEXTURE0 + unit );
+  glBindTexture( GL_TEXTURE_3D, myTexture );
+  glActiveTexture( GL_TEXTURE0 );
+  program.setUniformValue( "u_myplugin_data", unit );
+}
+```
+
+- Call it in `IShaderModule::setupObjectUniforms()` or `GLComponent::updateObjectUniforms()`, at every draw.
+- A unit is valid for the current object only: never keep it. Anatomist resets the allocation before each object.
+- If the range is used up, `allocate()` returns -1 and prints a warning once, rather than reusing a unit silently.
+
+The generic part of the object uniforms (textures, clip planes, material, draw index, the object hook) is sent once per object, by its first `GLObjectUniforms`; the following ones, one per module, only send their module parameters and `setupObjectUniforms()`.
 
 ## Window effects
 
@@ -483,6 +507,9 @@ Everything in cases A to E works today; the items marked planned will add a user
 | Per-part lighting switch (a\_unlit, attribute location 6) | Available | Replaces glDisable(GL\_LIGHTING) inside display lists |
 | Reserved texture units (plugins 16–45, depth peeling 46–47) | Available | Plugin textures without sampler conflicts |
 | Normals with gl\_NormalMatrix | Available | Correct lighting under non-uniform scaling |
+| Texture units handed out per object (textureunits::allocate()) | Available | Several plugins with textures on one object |
+| ViewState passed to updateObjectUniforms() | Available | Per-window data from the object hook |
+| Volume rendering follows the case C contract | Available | Reference for raymarching plugins |
 | Saving modules and parameters in `.minf` | To decide | File format commitment |
 | Python bindings (`.sip`) | To do | Python plugins |
 
