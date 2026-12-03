@@ -553,7 +553,7 @@ void GLSceneUniforms::callList() const
     
 }
 
-GLObjectUniforms::GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes, unsigned drawIndex, carto::rc_ptr<ViewState> viewState) : GLItem(),_module(shaderModule), _shader(glShader), _obj(obj), _objectClipPlanes(objectClipPlanes), _drawIndex(drawIndex), _viewState(viewState)
+GLObjectUniforms::GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes, unsigned drawIndex, carto::rc_ptr<ViewState> viewState, bool firstOfObject) : GLItem(),_module(shaderModule), _shader(glShader), _obj(obj), _objectClipPlanes(objectClipPlanes), _drawIndex(drawIndex), _viewState(viewState), _firstOfObject(firstOfObject)
 {
   _glObj = obj->glAPI();
 }
@@ -601,12 +601,32 @@ void GLObjectUniforms::callList() const
     std::cerr << "GLObjectUniforms::callList() No shader or GL object !" << std::endl;
     return;
   }
-  QOpenGLContext *ctx = QOpenGLContext::currentContext();
-  if(!ctx)
+  if(!QOpenGLContext::currentContext())
   {
       std::cerr << "GLObjectUniforms::callList() No current GL context !" << std::endl;
       return;
   }
+
+  // once per object: the items of the other modules of the object use the
+  // same program, the generic uniforms are already set
+  if( _firstOfObject )
+  {
+    textureunits::resetAllocation();
+    updateGenericUniforms();
+  }
+
+  if(_module)
+  {
+    // declared parameters first: setupObjectUniforms() may override them
+    updateParameterUniforms();
+    _module->setupObjectUniforms(*_shader, *_glObj);
+  }
+}
+
+
+void GLObjectUniforms::updateGenericUniforms() const
+{
+  QOpenGLContext *ctx = QOpenGLContext::currentContext();
 
   // the "no lighting" vertex attribute is GL state: a previous object that
   // set it and did not reset it would leave this one unlit
@@ -657,12 +677,37 @@ void GLObjectUniforms::callList() const
     _shader->setUniformValue( drawIndexLoc, (GLint) _drawIndex );
 
   _obj->glAPI()->updateObjectUniforms(_shader.get(), vs);
+}
 
-  if(_module)
+
+namespace anatomist
+{
+  namespace textureunits
   {
-    // declared parameters first: setupObjectUniforms() may override them
-    updateParameterUniforms();
-    _module->setupObjectUniforms(*_shader, *_glObj);
+    namespace
+    {
+      int nextFree = FirstPlugin;
+    }
+
+    int allocate()
+    {
+      if( nextFree > LastPlugin )
+      {
+        static bool warned = false;
+        if( !warned )
+          std::cerr << "anatomist::textureunits::allocate(): no free texture "
+                       "unit left for this object (" << FirstPlugin << " to "
+                    << LastPlugin << " used)" << std::endl;
+        warned = true;
+        return -1;
+      }
+      return nextFree++;
+    }
+
+    void resetAllocation()
+    {
+      nextFree = FirstPlugin;
+    }
   }
 }
 

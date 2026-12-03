@@ -240,7 +240,15 @@ namespace anatomist
     * used for the object textures and passed to
     * GLComponent::updateObjectUniforms(). Null: a default ViewState.
     */
-    GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes = std::vector<Point4df>(), unsigned drawIndex = 0, carto::rc_ptr<ViewState> viewState = carto::rc_ptr<ViewState>());
+    /**
+    * \param firstOfObject true for the first GLObjectUniforms of an object
+    * (RenderContext makes one per module of the object, all with the same
+    * program): only that one sends the generic uniforms (textures, clip
+    * planes, material...), calls GLComponent::updateObjectUniforms() and
+    * resets the plugin texture units (textureunits::allocate()). The others
+    * only send their module's parameters and setupObjectUniforms().
+    */
+    GLObjectUniforms(carto::rc_ptr<IShaderModule> shaderModule, carto::rc_ptr<QOpenGLShaderProgram> glShader, AObject* obj, const std::vector<Point4df> & objectClipPlanes = std::vector<Point4df>(), unsigned drawIndex = 0, carto::rc_ptr<ViewState> viewState = carto::rc_ptr<ViewState>(), bool firstOfObject = true);
     virtual ~GLObjectUniforms();
     virtual void callList() const;
     virtual void getUniformsLocations(UniformsLocations & locations) const;
@@ -248,11 +256,14 @@ namespace anatomist
     virtual void updateTextureUniforms(const UniformsLocations& locations,TexturesData& data, const unsigned maxSampler) const;
   private:
     void updateObjectClipUniforms() const;
-    /// sets the uniforms of the parameters declared by the module
     /// sends u_materialAmbient/Diffuse/Specular/Shininess and
     /// u_normalIsDirection (defaults if mat is null)
     void updateMaterialUniforms( const Material *mat ) const;
+    /// sets the uniforms of the parameters declared by the module
     void updateParameterUniforms() const;
+    /// generic uniforms of the object (textures, clip planes, material,
+    /// draw index) and GLComponent::updateObjectUniforms()
+    void updateGenericUniforms() const;
     carto::rc_ptr<IShaderModule> _module;
     carto::rc_ptr<QOpenGLShaderProgram> _shader;
     AObject* _obj;
@@ -260,6 +271,7 @@ namespace anatomist
     std::vector<Point4df> _objectClipPlanes;
     unsigned _drawIndex;
     carto::rc_ptr<ViewState> _viewState;
+    bool _firstOfObject;
   };
 
 }

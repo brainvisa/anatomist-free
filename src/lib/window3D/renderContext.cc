@@ -284,10 +284,17 @@ bool RenderContext::renderObject( DrawableGroups & drawables, RenderMode mode,
       // hook), which is queued before the object primitives: compute it now
       carto::rc_ptr<ViewState> vs
         = objectViewState( d->window, obj.get(), selectmode );
+      // one item per module; the first one also sends the generic uniforms
+      // of the object and resets its plugin texture units
+      bool first = true;
       for( const auto & module : shaderModules )
+      {
         d->currentPrimitives->push_back( carto::rc_ptr<GLItem>(
           new GLObjectUniforms( module, d->currentProgram, obj.get(),
-                                d->objectClipPlanes, drawIndex, vs ) ) );
+                                d->objectClipPlanes, drawIndex, vs,
+                                first ) ) );
+        first = false;
+      }
 
       success |= updateObject( obj, 0, selectmode );
     }

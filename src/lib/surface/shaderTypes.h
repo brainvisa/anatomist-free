@@ -114,6 +114,34 @@ namespace anatomist
     /// Depth peeling: previous depth texture; the key texture is on the
     /// unit just below (GLWidgetManager::depthPeelingKeyUnitTexture()).
     constexpr int DepthPeeling = 47;
+
+    /**
+    * \brief Gives a free texture unit in [FirstPlugin, LastPlugin] for the
+    * object being drawn, or -1 if none is left (a warning is printed).
+    *
+    * To call from IShaderModule::setupObjectUniforms() or
+    * GLComponent::updateObjectUniforms(), then bind the texture on that
+    * unit and send the unit to the sampler:
+    * \code
+    * int unit = anatomist::textureunits::allocate();
+    * if( unit >= 0 )
+    * {
+    *   glActiveTexture( GL_TEXTURE0 + unit );
+    *   glBindTexture( GL_TEXTURE_3D, myTexture );
+    *   glActiveTexture( GL_TEXTURE0 );
+    *   program.setUniformValue( "u_myplugin_data", unit );
+    * }
+    * \endcode
+    * Two modules (or a module and the object) active on the same object get
+    * different units. The allocation is reset by Anatomist before each
+    * object: a unit is valid for the current object only, so allocate it at
+    * each draw, never keep it.
+    */
+    int allocate();
+
+    /// Frees every plugin unit. Called by Anatomist before each object
+    /// (GLObjectUniforms); plugins do not need to call it.
+    void resetAllocation();
   }
 
   /**
