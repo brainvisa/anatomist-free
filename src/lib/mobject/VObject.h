@@ -179,6 +179,7 @@ namespace anatomist
     virtual std::string glVertexShaderTemplate() const;
     /// Fragment shader template: "volume.fs.glsl"
     virtual std::string glFragmentShaderTemplate() const;
+    virtual std::vector<float> voxelSize() const;
 
     /** Checks that the source volume is valid and updates the cached
         bounding box. Returns false if the volume is missing or has no
@@ -186,6 +187,7 @@ namespace anatomist
     */
     bool checkObject() const;
     static int classType();
+    std::vector<int> getTimeStep( const ViewState & state ) const;
 
   protected:
     virtual std::string viewStateID( glPart part, const ViewState & ) const;
@@ -199,14 +201,14 @@ namespace anatomist
         Records its GL name for the gradient computation and updates the
         texture extrema.
     */
-    bool makeVolumeTexture( GLuint texName ) const;
+    bool makeVolumeTexture( GLuint texName, const ViewState &state ) const;
 
     /** Computes the density gradient (tex 1) with central differences.
         Uses a compute shader (OpenGL 4.3) when available, reading the
         volume texture directly on the GPU; falls back to a CPU computation
         otherwise.
     */
-    bool makeGradientTexture( GLuint texName ) const;
+    bool makeGradientTexture( GLuint texName, const ViewState &state ) const;
 
     /** Builds the 1D transfer function (tex 2) from the VObject palette
         (colors and alpha).

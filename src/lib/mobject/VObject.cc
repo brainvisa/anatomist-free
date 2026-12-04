@@ -294,12 +294,26 @@ namespace
   */
   template <typename T>
   void readVolume( AVolume<T> *avol, unsigned & dimx, unsigned & dimy,
-                   unsigned & dimz, float & volumeMax, float & volumeMin, std::vector<float> & buffer )
+                   unsigned & dimz, float & volumeMax, float & volumeMin, std::vector<float> & buffer,
+                   const std::vector<int> & time )
   {
-    carto::rc_ptr<carto::Volume<T> > vol = avol->volume();
-    dimx = vol->getSizeX();
-    dimy = vol->getSizeY();
-    dimz = vol->getSizeZ();
+    std::vector<int> pos( time.size() + 3 );
+    std::vector<int> vsize = avol->volume()->getSize();
+    std::vector<int> size( vsize );
+    size.resize( 3 + time.size() );
+    pos[0] = 0;
+    pos[1] = 0;
+    pos[2] = 0;
+    for( unsigned i=0; i<time.size(); ++i )
+    {
+      pos[i+3] = std::min( time[i], vsize[i+3] - 1 );
+      size[i+3] = 1;
+    }
+    // 3D view in the volume
+    carto::Volume<T> vol( avol->volume(), pos, size );
+    dimx = size[0];
+    dimy = size[1];
+    dimz = size[2];
 
     buffer.resize( size_t(dimx) * dimy * dimz );
     float vmax = std::numeric_limits<float>::lowest();
@@ -309,7 +323,7 @@ namespace
       for( unsigned y=0; y<dimy; ++y )
         for( unsigned x=0; x<dimx; ++x, ++i )
         {
-          float v = float( vol->at( x, y, z ) );
+          float v = float( vol.at( x, y, z ) );
           buffer[i] = v;
           if( v > vmax ) vmax = v;
           if( v < vmin ) vmin = v;
@@ -327,16 +341,17 @@ namespace
   */
   bool readVolumeAsFloat( AObject *obj, unsigned & dimx, unsigned & dimy,
                           unsigned & dimz, float & volumeMax, float & volumeMin,
-                          std::vector<float> & buffer )
+                          std::vector<float> & buffer,
+                          const std::vector<int> & time )
   {
-    if( auto *a = dynamic_cast<AVolume<int8_t> *>( obj ) )        readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
-    else if( auto *a = dynamic_cast<AVolume<uint8_t> *>( obj ) )  readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
-    else if( auto *a = dynamic_cast<AVolume<int16_t> *>( obj ) )  readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
-    else if( auto *a = dynamic_cast<AVolume<uint16_t> *>( obj ) ) readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
-    else if( auto *a = dynamic_cast<AVolume<int32_t> *>( obj ) )  readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
-    else if( auto *a = dynamic_cast<AVolume<uint32_t> *>( obj ) ) readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
-    else if( auto *a = dynamic_cast<AVolume<float> *>( obj ) )    readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
-    else if( auto *a = dynamic_cast<AVolume<double> *>( obj ) )   readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer );
+    if( auto *a = dynamic_cast<AVolume<int8_t> *>( obj ) )        readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
+    else if( auto *a = dynamic_cast<AVolume<uint8_t> *>( obj ) )  readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
+    else if( auto *a = dynamic_cast<AVolume<int16_t> *>( obj ) )  readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
+    else if( auto *a = dynamic_cast<AVolume<uint16_t> *>( obj ) ) readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
+    else if( auto *a = dynamic_cast<AVolume<int32_t> *>( obj ) )  readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
+    else if( auto *a = dynamic_cast<AVolume<uint32_t> *>( obj ) ) readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
+    else if( auto *a = dynamic_cast<AVolume<float> *>( obj ) )    readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
+    else if( auto *a = dynamic_cast<AVolume<double> *>( obj ) )   readVolume( a, dimx, dimy, dimz, volumeMax, volumeMin, buffer, time );
     else
     {
       return false;
@@ -369,20 +384,36 @@ namespace
                             non-transparent sliceable objects)
   */
   template <typename T>
-  void copyColorVolume( const carto::Volume<T> & vol, bool recomputeAlpha,
+  void copyColorVolume( const carto::rc_ptr<carto::Volume<T> > & vol,
+                        bool recomputeAlpha,
                         unsigned & dimx, unsigned & dimy, unsigned & dimz,
-                        std::vector<uint8_t> & buffer )
+                        std::vector<uint8_t> & buffer,
+                        const std::vector<int> & time )
   {
-    dimx = vol.getSizeX();
-    dimy = vol.getSizeY();
-    dimz = vol.getSizeZ();
+    std::vector<int> pos( time.size() + 3 );
+    std::vector<int> vsize = vol->getSize();
+    std::vector<int> size( vsize );
+    size.resize( 3 + time.size() );
+    pos[0] = 0;
+    pos[1] = 0;
+    pos[2] = 0;
+    for( unsigned i=0; i<time.size(); ++i )
+    {
+      pos[i+3] = std::min( time[i], vsize[i+3] - 1 );
+      size[i+3] = 1;
+    }
+    // 3D view in the volume
+    carto::Volume<T> view( vol, pos, size );
+    dimx = size[0];
+    dimy = size[1];
+    dimz = size[2];
     buffer.resize( 4 * size_t( dimx ) * dimy * dimz );
     uint8_t *p = buffer.data();
     for( unsigned z=0; z<dimz; ++z )
       for( unsigned y=0; y<dimy; ++y )
         for( unsigned x=0; x<dimx; ++x )
         {
-          AimsRGBA c = toRGBA( vol.at( x, y, z ) );
+          AimsRGBA c = toRGBA( view.at( x, y, z ) );
           if( recomputeAlpha )
             c.alpha() = normAlpha( c.red(), c.green(), c.blue() );
           *p++ = c.red();
@@ -400,16 +431,17 @@ namespace
   */
   bool readColorVolume( AObject *obj,
                         unsigned & dimx, unsigned & dimy, unsigned & dimz,
-                        std::vector<uint8_t> & buffer)
+                        std::vector<uint8_t> & buffer,
+                        const std::vector<int> & time )
   {
     if( auto *a = dynamic_cast<AVolume<AimsRGB> *>( obj ) )
     {
-      copyColorVolume( *a->volume(), false, dimx, dimy, dimz, buffer );
+      copyColorVolume( a->volume(), false, dimx, dimy, dimz, buffer, time );
       return true;
     }
     if( auto *a = dynamic_cast<AVolume<AimsRGBA> *>( obj ) )
     {
-      copyColorVolume( *a->volume(), false, dimx, dimy, dimz, buffer );
+      copyColorVolume( a->volume(), false, dimx, dimy, dimz, buffer, time );
       return true;
     }
 
@@ -557,8 +589,8 @@ bool VObject::glMakeTexImage( const ViewState & state, const GLTexture & gltex,
   bool ok = false;
   switch( tex )
   {
-    case 0: ok = makeVolumeTexture( texName ); break;
-    case 1: ok = makeGradientTexture( texName ); break;
+    case 0: ok = makeVolumeTexture( texName, state ); break;
+    case 1: ok = makeGradientTexture( texName, state ); break;
     case 2: ok = makeTransferFunctionTexture( texName ); break;
     default: return false;
   }
@@ -573,17 +605,44 @@ bool VObject::glMakeTexImage( const ViewState & state, const GLTexture & gltex,
   return ok;
 }
 
+
+std::vector<int> VObject::getTimeStep( const ViewState & state ) const
+{
+  std::vector<float> timedims = state.timedims;
+  std::vector<int> time(timedims.size());
+  std::vector<float> vs = voxelSize();
+  float s;
+  for(unsigned i=0; i<timedims.size(); ++i)
+  {
+    if( i >= vs.size() - 3 )
+      s = 1.;
+    else
+      s = vs[i + 3];
+    time[i] = int(round(timedims[i] / s));
+  }
+
+  return time;
+}
+
+
+std::vector<float> VObject::voxelSize() const
+{
+  return d->object->voxelSize();
+}
+
+
 // ---- tex 0 : volume ----
-bool VObject::makeVolumeTexture(GLuint texName ) const
+bool VObject::makeVolumeTexture(GLuint texName, const ViewState &state ) const
 {
   GLComponent::TexExtrema & te
     = const_cast<VObject*>( this )->glTexExtrema( 0 );
 
   std::vector<float> fbuf;
   std::vector<uint8_t> cbuf;
+  std::vector<int> time = getTimeStep( state );
 
   if( readVolumeAsFloat( d->object, d->dimx, d->dimy, d->dimz,
-                         d->volumeMax, d->volumeMin, fbuf ) )
+                         d->volumeMax, d->volumeMin, fbuf, time ) )
   {
     d->colorVolume = false;
     glBindTexture( GL_TEXTURE_3D, texName );
@@ -593,8 +652,8 @@ bool VObject::makeVolumeTexture(GLuint texName ) const
     te.minquant[0] = d->volumeMin;
     te.maxquant[0] = d->volumeMax;
   }
-  else if( readColorVolume( d->object, d->dimx, d->dimy, d->dimz,
-                            cbuf) )
+  else if( readColorVolume( d->object, d->dimx, d->dimy, d->dimz, cbuf,
+                            time ) )
   {
     d->colorVolume = true;
     // GL_RGBA8 is sampled normalized in [0,1]
@@ -628,7 +687,8 @@ bool VObject::makeVolumeTexture(GLuint texName ) const
 }
 
 // ---- tex 1 : gradient ----
-bool VObject::makeGradientTexture(GLuint texName ) const
+bool VObject::makeGradientTexture(GLuint texName,
+                                  const ViewState &state ) const
 {
    if( !d->volumeTex )
   {
@@ -639,6 +699,7 @@ bool VObject::makeGradientTexture(GLuint texName ) const
   const int gradientOffset = 3; // offset for gradient computation (in voxels)
   // color volumes: gradient of the opacity (alpha channel, in [0,1])
   const int channel = d->colorVolume ? 3 : 0;
+  std::vector<int> time = getTimeStep(state);
 
   bool ok = false;
   if( gpuGradientAvailable() && !d->gradientProgramFailed )
@@ -653,7 +714,7 @@ bool VObject::makeGradientTexture(GLuint texName ) const
     if( d->colorVolume )
     {
       std::vector<uint8_t> rgba;
-      if( !readColorVolume( d->object, dx, dy, dz, rgba ) )
+      if( !readColorVolume( d->object, dx, dy, dz, rgba, time ) )
         return false;
       buffer.resize( rgba.size() / 4 );
       for( size_t i = 0; i < buffer.size(); ++i )
@@ -662,7 +723,8 @@ bool VObject::makeGradientTexture(GLuint texName ) const
     else
     {
       float vmax, vmin;
-      if( !readVolumeAsFloat( d->object, dx, dy, dz, vmax, vmin, buffer ) )
+      if( !readVolumeAsFloat( d->object, dx, dy, dz, vmax, vmin, buffer,
+                              time ) )
         return false;
     }
     ok = computeGradientCPU( buffer, dx, dy, dz, gradientOffset, texName );
@@ -914,7 +976,32 @@ bool VObject::checkObject() const
 
 string VObject::viewStateID( glPart part, const ViewState & state ) const
 {
-  return GLComponent::viewStateID( part, state );
+  // cout << "VObject::viewStateID " << part << ", smode: " << state.selectRenderMode << endl;
+  string	s;
+  vector<float>	timedims = state.timedims;
+  if( part == glMATERIAL )
+    return s;
+
+  unsigned i, n = timedims.size();
+
+  if( state.selectRenderMode != ViewState::glSELECTRENDER_NONE )
+  {
+    if( part == part == glPALETTE )
+      return s;
+    s.resize( sizeof(float) * ( n + 1 ) + sizeof( glSelectRenderMode ) );
+    (float &) s[0] = n;
+    for( i=0; i<n; ++i )
+      (float &) s[sizeof(float) * ( i + 1 )] = timedims[i];
+    (glSelectRenderMode &) s[sizeof(float) * ( n + 1 )]
+      = state.selectRenderMode;
+    return s;
+  }
+
+  s.resize( sizeof(float) * ( n + 1 ) );
+  (float &) s[0] = n;
+  for( i=0; i<n; ++i )
+    (float &) s[sizeof(float) * ( i + 1 )] = timedims[i];
+  return s;
 }
 
 
