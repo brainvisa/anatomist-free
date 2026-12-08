@@ -41,12 +41,15 @@
 #include <anatomist/window/glcaps.h>
 #include <anatomist/control/qObjTree.h>
 #include <anatomist/application/settings.h>
+#include <anatomist/application/Anatomist.h>
+#include <anatomist/color/paletteList.h>
+#include <anatomist/reference/Geometry.h>
+#include <aims/math/mathelem.h>
 #include <graph/tree/tree.h>
 #include <algorithm>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
 #include <limits>
-#include <anatomist/reference/Geometry.h>
 
 #include <QOpenGLShaderProgram>
 
@@ -512,7 +515,7 @@ VObject::VObject( AObject * vol )
 
   insert( vol );
 
-  createDefaultPalette( "semitransparent" );
+  createDefaultPalette();
   setReferentialInheritance( vol );
 }
 
@@ -824,11 +827,51 @@ bool VObject::glMakeBodyGLL( const ViewState &, const GLList & gllist ) const
 
 void VObject::createDefaultPalette( const string & name )
 {
-  AObject::createDefaultPalette( name );
-  adjustPalette();
+  if( name.empty() )
+  {
+    const AObjectPalette *pal = 0;
+    iterator i = begin();
+    if( i != end() )
+      pal = (*i)->palette();
+    if( !pal || pal->refPalette()->name() == "B-W LINEAR" )
+      AObject::createDefaultPalette( "semitransparent" );
+    else
+    {
+      carto::rc_ptr<APalette> rpal = pal->refPalette();
+      if( pal->isTransparent() )
+      {
+        AObject::createDefaultPalette( rpal->name() );
+      }
+      else
+      {
+        string pname = rpal->name() + "-semitransparent";
+        carto::rc_ptr<APalette> apal = theAnatomist->palettes().find( pname );
+        if( !apal )
+        {
+          int dx = rpal->getSizeX(), x;
+          apal.reset( new APalette( pname, dx ) );
+          apal->copyHeaderFrom( rpal->header() );
+          for( x=0; x<dx; ++x )
+          {
+            const AimsRGBA & rgb = rpal->at(x);
+            AimsRGBA & xrgb = (*apal)(x);
+            xrgb.red() = rgb.red();
+            xrgb.green() = rgb.green();
+            xrgb.blue() = rgb.blue();
+            xrgb.alpha() = (unsigned char) sqrt(
+              (double)( aims::sqr( rgb.red() )
+              + aims::sqr( rgb.green() ) + aims::sqr( rgb.blue() ) ) );
+          }
+          theAnatomist->palettes().push_back( apal );
+        }
+        AObject::createDefaultPalette( pname );
+      }
+    }
+  }
+  else
+    AObject::createDefaultPalette( name );
   palette()->create( 512 );
   palette()->fill();
-
 }
 
 
