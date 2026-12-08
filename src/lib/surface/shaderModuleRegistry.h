@@ -12,6 +12,8 @@
 
 namespace anatomist
 {
+  class AObject;
+
   /**
   * \class ShaderModuleRegistry
   * \brief Application-wide registry of shader modules, by name.
@@ -140,6 +142,46 @@ namespace anatomist
     */
     static std::vector<carto::rc_ptr<IShaderModule> >
     resolve( const std::set<std::string> & names );
+
+    /**
+    * \brief Tells whether a module can be used on an object.
+    *
+    * \details
+    * Three checks, in this order:
+    * 1. the restrictions declared by the module, if any, against
+    *    AObject::objectTypeName( obj.type() ): the type must be in
+    *    IShaderModule::objectTypes() (\c objects= in a module file) when
+    *    it is not empty, and not in IShaderModule::excludedObjectTypes()
+    *    (\c exclude=),
+    * 2. the templates of the object (GLComponent::glVertexShaderTemplate()
+    *    ...) have a place for the module code
+    *    (dynamicShaderBuilder::canInject()),
+    * 3. a program made of the templates and this module alone compiles
+    *    and links (dynamicShaderBuilder::compiles()).
+    *
+    * Checks 2 and 3 depend only on (module, templates): their result is
+    * cached, so each combination is compiled once. The cache is emptied
+    * when a module is registered, removed or reloaded, and by
+    * invalidatePrograms() (edited templates).
+    *
+    * Check 3 needs OpenGL: the current context is used, otherwise the
+    * shared context of the windows. Without any (no window yet), it is
+    * skipped and the result is not cached.
+    *
+    * An object without GL API is compatible with no module.
+    *
+    * \param reason Set to the reason of a refusal, if not null.
+    */
+    static bool isCompatible( const std::string & module, AObject & obj,
+                              std::string * reason = nullptr );
+
+    /**
+    * \brief Names of the modules of a kind that are compatible with at
+    *        least one of the objects (see isCompatible()).
+    */
+    static std::vector<std::string>
+    compatibleModuleNames( ShaderKind kind,
+                           const std::vector<AObject *> & objects );
 
     /**
     * \brief Prints all registered modules (debug).

@@ -35,6 +35,9 @@
 #include <anatomist/surface/blinnPhongIlluminationModel.h>
 #include <anatomist/surface/depthPeelingEffect.h>
 #include <anatomist/surface/glslFileModule.h>
+#include <anatomist/surface/dynamicShaderBuilder.h>
+#include <anatomist/surface/glcomponent.h>
+#include <anatomist/object/Object.h>
 #include <anatomist/config/version.h>
 #include <anatomist/misc/error.h>
 #include <cartobase/config/paths.h>
@@ -46,9 +49,12 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QOpenGLContext>
 #include <QString>
+#include <algorithm>
 #include <iostream>
 #include <list>
+#include <tuple>
 
 using namespace anatomist;
 using namespace std;
@@ -141,6 +147,61 @@ namespace
       watchPath( f.first );
     for( const string & t : fw.templates )
       watchPath( t );
+  }
+
+  /* Compatibility of a module with a set of templates (checks 2 and 3 of
+     ShaderModuleRegistry::isCompatible()).
+     Key: module name, vertex, geometry, fragment template. */
+  typedef tuple<string, string, string, string> CompatKey;
+  struct CompatEntry
+  {
+    bool ok = true;
+    string reason;
+  };
+
+  map<CompatKey, CompatEntry> & compatCache()
+  {
+    static map<CompatKey, CompatEntry> c;
+    return c;
+  }
+
+  /* Compiles a module alone on templates. Returns 1 if it compiles, 0 if
+     not, -1 if no OpenGL context is available to try. */
+  int compileCheck( carto::rc_ptr<IShaderModule> module,
+                    const string & vs, const string & fs, const string & gs,
+                    string & reason )
+  {
+    /* At render time a context is current: use it (programs are shared
+       between the contexts of all windows). From the user interface,
+       none is: borrow the shared one, and release it after, so as not to
+       leave a context current behind Qt's back. */
+    // whatever type sharedWidget() returns (it has makeCurrent() and
+    // doneCurrent(), as used in invalidatePrograms())
+    decltype( GLWidgetManager::sharedWidget() ) shared = nullptr;
+    if( !QOpenGLContext::currentContext() )
+    {
+      if( !QCoreApplication::instance() || !theAnatomist )
+        return -1;
+      shared = GLWidgetManager::sharedWidget();
+      if( !shared )
+        return -1;
+      shared->makeCurrent();
+      if( !QOpenGLContext::currentContext() )
+        return -1;
+    }
+
+    dynamicShaderBuilder builder;
+    string error;
+    bool ok = builder.compiles(
+      vector<carto::rc_ptr<IShaderModule> >( 1, module ), vs, fs, gs,
+      &error );
+    if( !ok )
+      reason = "does not compile with " + vs + ", " + fs
+        + ( gs.empty() ? string() : ", " + gs ) + ": " + error;
+
+    if( shared )
+      shared->doneCurrent();
+    return ok ? 1 : 0;
   }
 
   /// true if the module registered under name was read from this file
@@ -244,6 +305,7 @@ void ShaderModuleRegistry::rescanModuleFiles()
     if( isModuleOfFile( it->second, it->first ) )
     {
       modules().erase( it->second );
+      compatCache().clear();
       cout << "Shader module " << it->second << " removed (file "
            << it->first << " deleted)" << endl;
       changed = true;
@@ -357,6 +419,9 @@ void ShaderModuleRegistry::reloadTemplateFile( const string & path )
 
 void ShaderModuleRegistry::invalidatePrograms()
 {
+  // templates or module code changed: compatibility must be checked again
+  compatCache().clear();
+
   if( !QCoreApplication::instance() || !theAnatomist )
     return;
 
@@ -423,6 +488,7 @@ bool ShaderModuleRegistry::registerModule( carto::rc_ptr<IShaderModule> module,
   }
 
   m[ name ] = module;
+  compatCache().clear();  // a replaced module may fit other objects
   notifyListeners();
   return true;
 }
@@ -432,6 +498,7 @@ bool ShaderModuleRegistry::unregisterModule( const string & name )
 {
   if( modules().erase( name ) == 0 )
     return false;
+  compatCache().clear();
   notifyListeners();
   return true;
 }
@@ -495,4 +562,92 @@ void ShaderModuleRegistry::printModules()
 {
   for( const auto & entry : modules() )
     entry.second->printModule();
+}
+
+
+bool ShaderModuleRegistry::isCompatible( const string & name, AObject & obj,
+                                         string * reason )
+{
+  carto::rc_ptr<IShaderModule> m = module( name );
+  if( m.isNull() )
+  {
+    if( reason )
+      *reason = "unknown module";
+    return false;
+  }
+
+  // 1. restrictions declared by the module
+  vector<string> types = m->objectTypes();
+  vector<string> excluded = m->excludedObjectTypes();
+  if( !types.empty() || !excluded.empty() )
+  {
+    string type = AObject::objectTypeName( obj.type() );
+    if( !types.empty()
+        && find( types.begin(), types.end(), type ) == types.end() )
+    {
+      if( reason )
+        *reason = "restricted to other object types (this one is \""
+          + type + "\")";
+      return false;
+    }
+    if( find( excluded.begin(), excluded.end(), type ) != excluded.end() )
+    {
+      if( reason )
+        *reason = "excluded for objects of type \"" + type + "\"";
+      return false;
+    }
+  }
+
+  GLComponent *glc = obj.glAPI();
+  if( !glc )
+  {
+    if( reason )
+      *reason = "the object has no OpenGL rendering";
+    return false;
+  }
+  string vs = glc->glVertexShaderTemplate();
+  string fs = glc->glFragmentShaderTemplate();
+  string gs = glc->glGeometryShaderTemplate();
+
+  // 2. and 3., cached per (module, templates)
+  CompatKey key( name, vs, gs, fs );
+  auto & cache = compatCache();
+  auto it = cache.find( key );
+  if( it != cache.end() )
+  {
+    if( reason )
+      *reason = it->second.reason;
+    return it->second.ok;
+  }
+
+  CompatEntry entry;
+  dynamicShaderBuilder builder;
+  entry.ok = builder.canInject( *m, vs, fs, gs, &entry.reason );
+  if( entry.ok )
+  {
+    int compiled = compileCheck( m, vs, fs, gs, entry.reason );
+    if( compiled < 0 )
+      return true;  // cannot tell yet: accept, and check again next time
+    entry.ok = ( compiled == 1 );
+  }
+
+  cache[ key ] = entry;
+  if( reason )
+    *reason = entry.reason;
+  return entry.ok;
+}
+
+
+vector<string> ShaderModuleRegistry::compatibleModuleNames(
+  ShaderKind kind, const vector<AObject *> & objects )
+{
+  vector<string> names;
+  for( const string & n : moduleNames( kind ) )
+    for( AObject *o : objects )
+      if( o && isCompatible( n, *o ) )
+      {
+        names.push_back( n );
+        break;
+      }
+  return names;
 }

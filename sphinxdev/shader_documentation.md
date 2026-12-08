@@ -58,6 +58,73 @@ A module (`IShaderModule`) is a named piece of GLSL, of one of two kinds, that t
 
 **Naming.** Prefix everything you declare in GLSL (`u_myplugin_…`, `mypluginContour()`): snippets of several modules share the same file.
 
+## Template contract
+
+The contract between modules and templates is the set of placeholders plus the names readable and writable at each one. A module writes against the standard templates (`main.*.glsl`); a template that wants modules provides the same placeholders and names. Nobody else needs to know anything: `ShaderModuleRegistry::isCompatible()` checks each module against each template set (see Module compatibility).
+
+**Vertex stage** (`main.vs.glsl`)
+
+| Placeholder | Runs | Available there |
+| --- | --- | --- |
+| `Uniforms`, `Functions` | global scope | built-ins (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord*`, matrices, `gl_LightSource`), `a_unlit`, clip-plane uniforms, the `VertexData` outputs |
+| `Begin` | first line of `main()` | nothing computed yet |
+| `Call` | after every output is set, before the clip distances | read/write: `gl_Position`, `v_eyeVertexPosition` (clip distances are computed from it afterwards), `v_normal`, `v_normalFlat`, `v_color`, `v_unlit`, `v_texcoord[0..7]`, `v_directionLight`; local `normal` (vec4, object space, w = 0). normal is an input only: writing it changes nothing. To move a vertex, set gl\_Position and v\_eyeVertexPosition together; to change the normal, set v\_normal and v\_normalFlat |
+
+**Geometry stage** (`main.gs.glsl`, optional: triangles in, triangle strips out)
+
+| Placeholder | Runs | Available there |
+| --- | --- | --- |
+| `Uniforms`, `Functions` | global scope | `gs_in[3]` (the `VertexData` inputs), `u_paletteTexUnit`, the `VertexData` outputs |
+| `Begin` | first line of `main()`, once per input triangle | `gs_in[]`, `gl_in[]` |
+| `Call` | inside `moduleEmit()`, once per emitted vertex, just before `EmitVertex()` | read/write: `gl_Position`, `gl_ClipDistance[]`, every `v_*` output, already set for this vertex |
+
+**Fragment stage** (`main.fs.glsl`)
+
+| Placeholder | Runs | Available there |
+| --- | --- | --- |
+| `Uniforms`, `Functions` | global scope | the `VertexData` inputs, material uniforms (`u_materialAmbient`, `u_materialDiffuse`, `u_materialSpecular`, `u_materialShininess`, `u_normalIsDirection`), `u_lightingEnabled`, `u_flatShading`, `u_hasTexture`, texture samplers |
+| `Begin` | first line of `main()`, on every path including the selection pass | inputs and uniforms only: no `color` or `normal` yet (depth peeling writes its default depth here) |
+| `Illumination Model Call` | only when lit: `u_lightingEnabled && v_unlit < 0.5` | read/write `vec4 color` (vertex color after textures); read `vec3 normal` (eye space, flat or smooth) |
+| `Effect Call` | always (except the selection pass), after the illumination model | read/write `color`; read `normal`; `discard` allowed; `fragColor = color` follows |
+
+**Volume templates** (`volume.vs.glsl`, `volume.fs.glsl`, used by `VObject`). The vertex template has no placeholder, and the fragment template only the four `{Effect …}` ones. At `{Effect Call}`: `color` (accumulated color), `normal` and `v_eyeVertexPosition` (normal and eye position at the first hit), and `PEEL_DEPTH`. So illumination models, and any module with vertex code, are refused for volumes, with no declaration needed.
+
+The contract lives in this section and in the templates, not in the code. A template that provides a placeholder but not every name above is still valid: only the modules that read a missing name fail the compile check, and they are left out for that object.
+
+## Module compatibility
+
+A module is offered for, and used on, an object only if `ShaderModuleRegistry::isCompatible( module, object )` accepts it. Three checks, in order:
+
+1. **Declared restriction** (optional, written by the module author): the object's type, `AObject::objectTypeName( obj->type() )`, must be in `objects=` when given, and must not be in `exclude=`.
+2. **Placeholders**: for each stage where the module has code, the object's template must contain the placeholder of every slot the module fills (`{Illumination Model <Slot>}` for an illumination model, `{Effect <Slot>}` for an effect). A stage the object does not have (no geometry shader) is skipped, but the module is refused if the object has none of its stages. A module with no code at all is always accepted.
+3. **Compilation**: the module alone, with the object's templates, must compile and link. This catches a module reading a name (e.g. `normal`) that the template does not declare.
+
+Checks 2 and 3 depend only on (module, vertex, geometry, fragment template), and are cached: each combination is compiled once, silently. The cache is emptied when a module is registered, removed or reloaded, and when a template changes, so modules added while Anatomist runs are checked at once. Check 3 needs an OpenGL context: the current one at render time, the windows' shared context from the user interface; with none yet, the module is accepted and checked later.
+
+| Declared | Accepted on |
+| --- | --- |
+| nothing | every type |
+| `objects=A,B` | A and B only |
+| `exclude=C` | every type except C |
+| both | the types of `objects=` not in `exclude=` |
+
+In a module file, the keys go in the header; quote the value when a name holds a space: `//@module name=myplugin.matte kind=illumination exclude="VObject,TEXTURED SURF."`. In C++, override `objectTypes()` and `excludedObjectTypes()` of `IShaderModule`. Type names are those of `AObject::objectTypeName()`: historical names for base types (`VOLUME`, `SURFACE`, `TEXTURED SURF.`…), the registered name for the others (`VObject`, `ClippedObject`, plugin types). The warning below prints the name of any object's type.
+
+**Where the result is used.**
+
+- Rendering: `RenderContext::programKey()` leaves incompatible modules out of the program key. A module chosen for the object (by a script or a command) is reported once per (object type, module): `Shader module anatomist.lambert ignored on objects of type SURFACE: restricted to other object types (this one is "SURFACE")`. A window module (fog, depth peeling) that does not fit an object is skipped silently.
+- Shader tab: only modules compatible with at least one selected object are listed. With a mixed selection, enabling a module applies it only to the objects it fits.
+
+**What a plugin does.**
+
+| The plugin adds | It does | Automatic |
+| --- | --- | --- |
+| a template | provide the placeholders and the contract names it wants modules to use | every module is checked against it, once |
+| a module | code against the contract; declare a restriction only for what compiling cannot see | filtered per object, in rendering and in the Shader tab |
+| an object | nothing, if it keeps the standard templates | it gets every module that works on meshes |
+
+Prefer no declaration, then `exclude=`, and keep `objects=` for modules truly specific to one type: a list of allowed types does not know the types added later by other plugins.
+
 ## Choosing your integration path
 
 What you have to do depends on how your plugin uses shaders today; every plugin must at least be recompiled, since `anatomist::Module` gained a virtual method.
@@ -192,7 +259,7 @@ vec4 mypluginContour( vec4 c ) { /* uses u_myplugin_contour_width */ return c; }
 color = mypluginContour( color );
 ```
 
-- **Header** `//@module` first: `name` and `kind` (`illumination` or `effect`) required, `phase` (`discard`, `color`, `atmosphere`) optional, `color` by default.
+- **Header** `//@module` first: `name` and `kind` (`illumination` or `effect`) required, `phase` (`discard`, `color`, `atmosphere`) optional, `color` by default. Optional objects= and exclude= restrict the object types (see Module compatibility).
 - **Sections** `//@<stage> <slot>`, with stage `vertex`, `geometry` or `fragment` and slot `uniforms`, `functions`, `begin` or `call`. A repeated section is concatenated. Outside sections, only blank lines and `//` comments are allowed.
 - **Location**: the `shaders/modules` resource directory (loaded automatically), or any directory passed to `ShaderModuleRegistry::loadModuleFiles()`.
 - **Errors**: a malformed file is skipped with a message giving the file, the line and the reason.
@@ -442,8 +509,8 @@ void setWindowShaderParameter( const std::string & module,
 
 The Rendering window (`wRendering.cpp`) has a Shader tab that acts on the selected objects:
 
-- **Illumination model**: a combo box listing the registered illumination modules.
-- **Effects**: one checkbox per registered effect (Output-phase modules, reserved to Anatomist, are not listed).
+- **Illumination model**: a combo box listing the registered illumination modules compatible with the selected objects (see Module compatibility).
+- **Effects**: one checkbox per registered effect compatible with the selected objects (window-only and Output-phase modules, reserved to Anatomist, are not listed).
 - **Parameters**: one collapsible section per active module, with controls generated from its declared parameters: checkbox (bool), spin box (int), slider and spin box (float), color button (color), N spin boxes (vec2/3/4). Sections remember whether they were open, and open automatically when their module is enabled.
 
 Changes are applied live. When the window closes or the selection changes, one `SetShader` command per object is recorded, so the change appears in the history and in saved command scripts. The lists refresh when the registry changes (hot reload, plugin loaded).
@@ -510,6 +577,7 @@ Everything in cases A to E works today; the items marked planned will add a user
 | Texture units handed out per object (textureunits::allocate()) | Available | Several plugins with textures on one object |
 | ViewState passed to updateObjectUniforms() | Available | Per-window data from the object hook |
 | Volume rendering follows the case C contract | Available | Reference for raymarching plugins |
+| Module compatibility per object (objects= / exclude=, placeholder and compile checks) | Available | Only usable modules offered; new objects and modules fit in automatically |
 | Saving modules and parameters in `.minf` | To decide | File format commitment |
 | Python bindings (`.sip`) | To do | Python plugins |
 

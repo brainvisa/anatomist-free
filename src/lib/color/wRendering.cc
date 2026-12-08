@@ -81,6 +81,7 @@ struct RenderingWindow::Private
   QVBoxLayout                  *paramsLayout = nullptr;
   QWidget                      *paramsWidget = nullptr; // rebuilt on change
   set<string>                  expandedModules; // open parameter sections
+  set<string>                  listedModules; // modules shown in the lists
   QVBoxLayout                  *effectsLayout = nullptr;
   QWidget                      *effectsWidget = nullptr; // rebuilt on change
   int                          registryListener = -1;
@@ -572,6 +573,43 @@ void RenderingWindow::unlitColorClicked()
      updateInterface(), to ignore them (blockSignals() on the window does not
      block the signals of its child widgets). */
 
+namespace
+{
+  /// Objects whose shaders the window edits (children included), with a GL API
+  vector<AObject *> glTargets( const set<AObject *> & parents )
+  {
+    vector<AObject *> targets;
+    for( AObject *o : SetShaderCommand::shaderTargets( parents ) )
+      if( o->glAPI() )
+        targets.push_back( o );
+    return targets;
+  }
+
+  /** Modules the Shader tab offers for these objects: illumination models
+      and per-object effects (not window-only ones) compatible with at
+      least one of them. With no object, all of them (the tab is disabled
+      anyway). */
+  set<string> availableModules( const set<AObject *> & parents )
+  {
+    vector<AObject *> targets = glTargets( parents );
+    set<string> names;
+    for( ShaderKind kind : { ShaderKind::Illumination, ShaderKind::Effect } )
+    {
+      vector<string> kindNames = targets.empty()
+        ? ShaderModuleRegistry::moduleNames( kind )
+        : ShaderModuleRegistry::compatibleModuleNames( kind, targets );
+      for( const string & n : kindNames )
+      {
+        carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( n );
+        if( !m.isNull() && !m->windowOnly() )
+          names.insert( n );
+      }
+    }
+    return names;
+  }
+}
+
+
 void RenderingWindow::buildShaderTab()
 {
   QWidget *tab = new QWidget;
@@ -617,16 +655,24 @@ void RenderingWindow::fillModuleLists()
   bool wasOperating = _privdata->operating;
   _privdata->operating = true;
 
+  /* only the modules compatible with the selected objects (see
+     ShaderModuleRegistry::isCompatible()); updateShaderTab() calls this
+     again when the selection changes that list */
+  set<string> available = availableModules( _parents );
+  _privdata->listedModules = available;
+
   // illumination models
   QComboBox *combo = _privdata->illuminationCombo;
   combo->clear();
   combo->addItem( tr( "None" ), QString() );  // item data: module name
   for( const string & n
          : ShaderModuleRegistry::moduleNames( ShaderKind::Illumination ) )
-    combo->addItem( QString::fromStdString( n ), QString::fromStdString( n ) );
+    if( available.count( n ) )
+      combo->addItem( QString::fromStdString( n ),
+                      QString::fromStdString( n ) );
 
   // effects. Window-only effects (fog, depth peeling) are switched on in the
-  // window (Scene tools), not per object: not listed.
+  // window (Scene tools), not per object: not listed (availableModules()).
   delete _privdata->effectsWidget;  // deletes the previous check boxes
   _privdata->effectBoxes.clear();
   QWidget *w = new QWidget;
@@ -635,8 +681,7 @@ void RenderingWindow::fillModuleLists()
   for( const string & n
          : ShaderModuleRegistry::moduleNames( ShaderKind::Effect ) )
   {
-    carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( n );
-    if( m.isNull() || m->windowOnly() )
+    if( !available.count( n ) )
       continue;
     QCheckBox *cb = new QCheckBox( QString::fromStdString( n ) );
     el->addWidget( cb );
@@ -674,6 +719,12 @@ GLComponent* RenderingWindow::firstGLComponent() const
 void RenderingWindow::updateShaderTab()
 {
   // called by updateInterface(), with _privdata->operating set
+
+  // other objects selected: the compatible modules may differ. The lists
+  // are rebuilt only then, not at every update of the objects.
+  if( availableModules( _parents ) != _privdata->listedModules )
+    fillModuleLists();
+
   GLComponent *glc = firstGLComponent();
   _privdata->illuminationCombo->setEnabled( glc != nullptr );
   for( auto & e : _privdata->effectBoxes )
@@ -920,6 +971,10 @@ void RenderingWindow::setIlluminationModel( const string & name )
     GLComponent *glc = o->glAPI();
     if( !glc )
       continue;
+    // an object the model does not fit keeps its current one (in a mixed
+    // selection, the list shows models that fit at least one object)
+    if( !name.empty() && !ShaderModuleRegistry::isCompatible( name, *o ) )
+      continue;
     // at most one illumination model: remove the current one(s)
     set<string> mods = glc->shaderModules();
     for( auto it = mods.begin(); it != mods.end(); )
@@ -949,7 +1004,11 @@ void RenderingWindow::setEffectEnabled( const string & name, bool enabled )
     if( !glc )
       continue;
     if( enabled )
-      glc->addShaderModule( name );
+    {
+      // mixed selection: only the objects the effect fits get it
+      if( ShaderModuleRegistry::isCompatible( name, *o ) )
+        glc->addShaderModule( name );
+    }
     else
       glc->removeShaderModule( name );
   }

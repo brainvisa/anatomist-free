@@ -262,16 +262,21 @@ namespace anatomist
       * The key contains:
       * - the rendering pipeline of the object (surface or volume),
       * - the names of the shader modules declared by the object, plus
-      *   shadermodules::DepthPeeling when depth peeling is enabled in the
-      *   window (a window decision, not an object one),
+      *   the window modules (depth peeling, fog...), keeping only those
+      *   compatible with the object (ShaderModuleRegistry::isCompatible()).
+      *   An incompatible module chosen for the object (by a script or a
+      *   command: the Shader tab does not offer it) is reported once per
+      *   object type and module; an incompatible window module is skipped
+      *   silently, since window modules do not target a given object,
       * - the vertex, fragment and geometry shader templates of the object.
       *
       * Objects with equal keys share the same program.
       *
+      * \param obj The object.
       * \param glObj GL API of the object.
       * \return The key of the program needed by the object.
       */
-      ShaderProgramKey programKey( GLComponent * glObj ) const;
+      ShaderProgramKey programKey( AObject * obj, GLComponent * glObj ) const;
 
       /**
       * \brief Sorts objects into shader program groups.

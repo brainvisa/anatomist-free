@@ -38,6 +38,14 @@ namespace anatomist
   *   \c atmosphere. \c output is reserved to Anatomist.
   * - \c scope (effects only, default \c object): \c window for an effect
   *   meant for a whole window only (see IShaderModule::windowOnly()).
+  * - \c objects (optional): object types the module is restricted to (see
+  *   IShaderModule::objectTypes()), separated by commas. Quote the value
+  *   when a name contains a space:
+  *   \c objects="SURFACE,TEXTURED SURF.". Without it, the module is
+  *   offered to every object whose templates accept it.
+  * - \c exclude (optional): object types the module must not be used on
+  *   (see IShaderModule::excludedObjectTypes()), same syntax:
+  *   \c exclude="VObject,ClippedObject".
   *
   * Parameters (see ShaderParameter), one directive each, after the header:
   * \code
@@ -91,6 +99,10 @@ namespace anatomist
     std::string snippet( ShaderStage stage, ShaderSlot slot ) const override;
     std::vector<ShaderParameter> parameters() const override
     { return _parameters; }
+    std::vector<std::string> objectTypes() const override
+    { return _objectTypes; }
+    std::vector<std::string> excludedObjectTypes() const override
+    { return _excludedObjectTypes; }
 
     void setupObjectUniforms( QOpenGLShaderProgram &,
                               GLComponent & ) const override {}
@@ -110,6 +122,8 @@ namespace anatomist
     std::string _path;
     std::map<std::pair<ShaderStage, ShaderSlot>, std::string> _snippets;
     std::vector<ShaderParameter> _parameters;
+    std::vector<std::string> _objectTypes;
+    std::vector<std::string> _excludedObjectTypes;
   };
 }
 

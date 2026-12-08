@@ -33,6 +33,7 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QtGlobal>
 #include <QTextStream>
 #include <QString>
 #include <algorithm>
@@ -168,9 +169,11 @@ bool dynamicShaderBuilder::setModules(
     {
       if( !m_illuminationModel.isNull() )
       {
-        cerr << "Shader build error: several illumination models: "
-             << m_illuminationModel->name() << " and " << module->name()
-             << endl;
+        string msg = "several illumination models: "
+          + m_illuminationModel->name() + " and " + module->name();
+        m_lastError = msg;
+        if( !m_quiet )
+          cerr << "Shader build error: " << msg << endl;
         return false;
       }
       m_illuminationModel = module;
@@ -340,14 +343,20 @@ bool dynamicShaderBuilder::addStage( QOpenGLShaderProgram & program,
 {
   string templateSource = readShaderFile( templateName );
   if( templateSource.empty() )
+  {
+    m_lastError = "template " + templateName + " not readable";
     return false;
+  }
 
   string source = generateShaderSource( templateSource, stage );
   if( !program.addShaderFromSourceCode( type, QString::fromStdString( source ) ) )
   {
-    cerr << stageName( stage ) << " shader error in " << templateName
-         << ", modules: " << moduleList() << "\n"
-         << program.log().toStdString() << endl;
+    m_lastError = string( stageName( stage ) ) + " shader: "
+      + program.log().toStdString();
+    if( !m_quiet )
+      cerr << stageName( stage ) << " shader error in " << templateName
+           << ", modules: " << moduleList() << "\n"
+           << program.log().toStdString() << endl;
     return false;
   }
   return true;
@@ -386,6 +395,9 @@ carto::rc_ptr<QOpenGLShaderProgram> dynamicShaderBuilder::initShader(
 
   if( !program->link() )
   {
+    m_lastError = "link: " + program->log().toStdString();
+    if( m_quiet )
+      return carto::rc_ptr<QOpenGLShaderProgram>();
     cerr << "Shader link error (" << vsTemplate << ", " << fsTemplate
          << ( gsTemplate.empty() ? "" : ", " + gsTemplate )
          << "), modules: " << moduleList() << "\n"
@@ -435,4 +447,108 @@ void dynamicShaderBuilder::resetBuildState()
 {
   m_effects.clear();
   m_illuminationModel.reset();
+}
+
+
+namespace
+{
+  /// Qt message handler that drops everything: QOpenGLShader prints the
+  /// compiler log with qWarning(), which compiles() must not show
+  void silentMessageHandler( QtMsgType, const QMessageLogContext &,
+                             const QString & )
+  {
+  }
+
+  /// First lines of a compiler log, for a one-line warning
+  string firstLines( const string & log, int n = 3 )
+  {
+    size_t pos = 0;
+    for( int i = 0; i < n && pos != string::npos; ++i )
+    {
+      pos = log.find( '\n', pos );
+      if( pos != string::npos )
+        ++pos;
+    }
+    return pos == string::npos ? log : log.substr( 0, pos );
+  }
+}
+
+
+bool dynamicShaderBuilder::canInject( const IShaderModule & module,
+                                      const string & vsTemplate,
+                                      const string & fsTemplate,
+                                      const string & gsTemplate,
+                                      string * reason ) const
+{
+  struct StageTemplate { ShaderStage stage; const string & name; };
+  const StageTemplate stages[] = { { ShaderStage::Vertex, vsTemplate },
+                                   { ShaderStage::Geometry, gsTemplate },
+                                   { ShaderStage::Fragment, fsTemplate } };
+  string prefix = module.isIlluminationModel() ? "{Illumination Model "
+                                               : "{Effect ";
+  bool hasCode = false, stageFound = false;
+
+  for( const StageTemplate & st : stages )
+  {
+    vector<ShaderSlot> used;
+    for( ShaderSlot slot : allSlots )
+      if( !module.snippet( st.stage, slot ).empty() )
+        used.push_back( slot );
+    if( used.empty() )
+      continue;
+    hasCode = true;
+    if( st.name.empty() )
+      continue;  // the object has no such stage (geometry)
+
+    string source = readShaderFile( st.name );
+    if( source.empty() )
+    {
+      if( reason )
+        *reason = "template " + st.name + " not found";
+      return false;
+    }
+    for( ShaderSlot slot : used )
+    {
+      string placeholder = prefix + slotName( slot ) + "}";
+      if( source.find( placeholder ) == string::npos )
+      {
+        if( reason )
+          *reason = st.name + " has no " + placeholder + " placeholder";
+        return false;
+      }
+    }
+    stageFound = true;
+  }
+
+  if( hasCode && !stageFound )
+  {
+    if( reason )
+      *reason = "the object has none of the shader stages the module "
+                "writes to";
+    return false;
+  }
+  return true;
+}
+
+
+bool dynamicShaderBuilder::compiles(
+  const vector<carto::rc_ptr<IShaderModule> > & shaderModules,
+  const string & vsTemplate, const string & fsTemplate,
+  const string & gsTemplate, string * error )
+{
+  bool wasQuiet = m_quiet;
+  m_quiet = true;
+  m_lastError.clear();
+  QtMessageHandler previous = qInstallMessageHandler( silentMessageHandler );
+
+  carto::rc_ptr<QOpenGLShaderProgram> program
+    = initShader( shaderModules, vsTemplate, fsTemplate, gsTemplate );
+
+  qInstallMessageHandler( previous );
+  m_quiet = wasQuiet;
+
+  bool ok = !program.isNull();
+  if( !ok && error )
+    *error = firstLines( m_lastError );
+  return ok;  // program released here, in the current context
 }

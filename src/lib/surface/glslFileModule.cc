@@ -32,6 +32,56 @@ namespace
     return out;
   }
 
+  /** Words of a //@module header: like words(), but a double-quoted part
+      may contain blanks (objects="SURFACE,TEXTURED SURF."). Quotes are
+      removed. Returns false on an unterminated quote. */
+  bool headerWords( const string & s, vector<string> & out )
+  {
+    string w;
+    bool inQuote = false, inWord = false;
+    for( char c : s )
+    {
+      if( c == '"' )
+      {
+        inQuote = !inQuote;
+        inWord = true;
+      }
+      else if( !inQuote && isspace( static_cast<unsigned char>( c ) ) )
+      {
+        if( inWord )
+          out.push_back( w );
+        w.clear();
+        inWord = false;
+      }
+      else
+      {
+        w += c;
+        inWord = true;
+      }
+    }
+    if( inWord )
+      out.push_back( w );
+    return !inQuote;
+  }
+
+  /// Splits a comma-separated list, trimming each item; drops empty items.
+  vector<string> commaList( const string & s )
+  {
+    vector<string> out;
+    size_t b = 0;
+    while( b <= s.size() )
+    {
+      size_t e = s.find( ',', b );
+      if( e == string::npos )
+        e = s.size();
+      string item = trim( s.substr( b, e - b ) );
+      if( !item.empty() )
+        out.push_back( item );
+      b = e + 1;
+    }
+    return out;
+  }
+
   bool parseStage( const string & s, ShaderStage & stage )
   {
     if( s == "vertex" )   { stage = ShaderStage::Vertex;   return true; }
@@ -184,6 +234,10 @@ carto::rc_ptr<GlslFileModule> GlslFileModule::parse( const string & source,
       if( hasHeader )
         return fail( "second //@module header" );
       hasHeader = true;
+      // again, keeping quoted values (object type names may hold blanks)
+      w.clear();
+      if( !headerWords( t.substr( 3 ), w ) )
+        return fail( "unterminated quote in the //@module header" );
       for( size_t i = 1; i < w.size(); ++i )
       {
         size_t eq = w[i].find( '=' );
@@ -218,6 +272,18 @@ carto::rc_ptr<GlslFileModule> GlslFileModule::parse( const string & source,
           else
             return fail( "scope must be object or window, not '"
                          + value + "'" );
+        }
+        else if( key == "objects" )
+        {
+          module->_objectTypes = commaList( value );
+          if( module->_objectTypes.empty() )
+            return fail( "objects= needs at least one object type name" );
+        }
+        else if( key == "exclude" )
+        {
+          module->_excludedObjectTypes = commaList( value );
+          if( module->_excludedObjectTypes.empty() )
+            return fail( "exclude= needs at least one object type name" );
         }
         else
           return fail( "unknown key '" + key + "'" );

@@ -186,6 +186,36 @@ namespace anatomist
       { return phase() == EffectPhase::Output; }
 
       /**
+      * \brief Object types the module is restricted to.
+      *
+      * \details
+      * Names as returned by AObject::objectTypeName( obj->type() ):
+      * historical names for the base types ("VOLUME", "SURFACE",
+      * "TEXTURED SURF."...), the registered name for the others
+      * ("VObject", "ClippedObject", plugin types...).
+      *
+      * Empty (default): no restriction. Whatever this returns, Anatomist
+      * also checks that the module fits the shader templates of the object
+      * (placeholders present, program compiles): see
+      * ShaderModuleRegistry::isCompatible(). Declare a restriction only for
+      * what those checks cannot see, e.g. a module that compiles everywhere
+      * but only makes sense on meshes.
+      */
+      virtual std::vector<std::string> objectTypes() const
+      { return std::vector<std::string>(); }
+
+      /**
+      * \brief Object types the module must not be used on (same names as
+      *        objectTypes()).
+      *
+      * The opposite of objectTypes(): every object except these. Both can
+      * be given; an object must then be listed by objectTypes() and not by
+      * this one. Default: none.
+      */
+      virtual std::vector<std::string> excludedObjectTypes() const
+      { return std::vector<std::string>(); }
+
+      /**
       * \brief User-adjustable values of the module (see ShaderParameter).
       *
       * Their uniforms are declared and set by Anatomist. Default: none.

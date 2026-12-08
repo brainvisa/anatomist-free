@@ -155,6 +155,43 @@ namespace anatomist
       bool setModules(
         const std::vector<carto::rc_ptr<IShaderModule> > & shaderModules );
 
+      /**
+      * \brief Checks that the templates of an object have a place for
+      *        the code of a module (no compilation).
+      *
+      * \details
+      * For each stage where the module has code:
+      * - a stage the object does not have (empty \p gsTemplate) is skipped:
+      *   e.g. the geometry code that passes a varying through,
+      * - otherwise the template must contain the placeholder of every slot
+      *   the module fills: \c {Illumination Model <Slot>} for an
+      *   illumination model, \c {Effect <Slot>} for an effect.
+      * The module is refused if none of its stages exists in the object.
+      * A module without any code (it only sets uniforms of the object's own
+      * templates) always fits.
+      *
+      * \param reason Set to the reason of a refusal, if not null.
+      */
+      bool canInject( const IShaderModule & module,
+                      const std::string & vsTemplate,
+                      const std::string & fsTemplate,
+                      const std::string & gsTemplate,
+                      std::string * reason = nullptr ) const;
+
+      /**
+      * \brief Builds a program like initShader(), without printing errors,
+      *        and only says whether it compiles and links.
+      *
+      * Needs a current OpenGL context. The program is deleted at once.
+      *
+      * \param error Set to the first lines of the compiler log on failure,
+      *        if not null.
+      */
+      bool compiles(
+        const std::vector<carto::rc_ptr<IShaderModule> > & shaderModules,
+        const std::string & vsTemplate, const std::string & fsTemplate,
+        const std::string & gsTemplate, std::string * error = nullptr );
+
     private:
       void resetBuildState();
       /// Names of the current modules, for error messages.
@@ -168,6 +205,9 @@ namespace anatomist
       std::vector<carto::rc_ptr<IShaderModule> > m_effects;
       int m_GLSLversion;
       std::string m_anatomistVersion;
+      /// set by compiles(): errors go to m_lastError instead of std::cerr
+      bool m_quiet = false;
+      std::string m_lastError;
   };
 }
 

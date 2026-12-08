@@ -18,6 +18,10 @@
 
 #include <QOpenGLShaderProgram>
 #include <QOpenGLContext>
+#include <iostream>
+#include <set>
+#include <string>
+#include <utility>
 
 using namespace anatomist;
 
@@ -303,14 +307,35 @@ bool RenderContext::renderObject( DrawableGroups & drawables, RenderMode mode,
   return success;
 }
 
-ShaderProgramKey RenderContext::programKey( GLComponent * glObj ) const
+ShaderProgramKey RenderContext::programKey( AObject * obj,
+                                           GLComponent * glObj ) const
 {
   ShaderProgramKey key;
   key.pipeline = glObj->renderPipeline();
-  key.modules = glObj->shaderModules();
-  // effects of the window (depth peeling, fog, plugin effects...)
-  const std::set<std::string> & windowModules = d->glwman->windowShaderModules();
-  key.modules.insert( windowModules.begin(), windowModules.end() );
+
+  // modules of the object: those that do not fit it are left out
+  for( const std::string & name : glObj->shaderModules() )
+  {
+    std::string reason;
+    if( ShaderModuleRegistry::isCompatible( name, *obj, &reason ) )
+      key.modules.insert( name );
+    else
+    {
+      // programKey() runs at every render: warn once per type and module
+      static std::set<std::pair<std::string, std::string> > warned;
+      std::string type = AObject::objectTypeName( obj->type() );
+      if( warned.insert( std::make_pair( type, name ) ).second )
+        std::cerr << "Shader module " << name << " ignored on objects of type "
+                  << type << ": " << reason << std::endl;
+    }
+  }
+
+  // effects of the window (depth peeling, fog, plugin effects...): they are
+  // meant for every object, so those that do not fit one are just skipped
+  for( const std::string & name : d->glwman->windowShaderModules() )
+    if( ShaderModuleRegistry::isCompatible( name, *obj ) )
+      key.modules.insert( name );
+
   key.vertexTemplate   = glObj->glVertexShaderTemplate();
   key.fragmentTemplate = glObj->glFragmentShaderTemplate();
   key.geometryTemplate = glObj->glGeometryShaderTemplate();
@@ -332,7 +357,7 @@ void RenderContext::retrieveShaders(
     }
     DrawableGroups & groups
       = obj->isTransparent() ? transparentDrawables : opaqueDrawables;
-    groups[ programKey( glObj ) ].push_back( obj );
+    groups[ programKey( obj.get(), glObj ) ].push_back( obj );
   }
 }
 
