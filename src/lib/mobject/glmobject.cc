@@ -672,6 +672,39 @@ void GLMObject::glSetTexRGBInterpolation( bool x, unsigned tex )
 }
 
 
+string GLMObject::glGeometryShaderTemplate() const
+{
+  const GLComponent	*t = glTexture( ViewState() );
+  if( t && t != glAPI() )
+    return t->glGeometryShaderTemplate();
+  return GLComponent::glGeometryShaderTemplate();
+}
+
+
+bool GLMObject::glGeometryShaderEnabled() const
+{
+  const GLComponent	*t = glTexture( ViewState() );
+  if( t && t != glAPI() )
+    return t->glGeometryShaderEnabled();
+  return GLComponent::glGeometryShaderEnabled();
+}
+
+
+void GLMObject::setGeometryShaderEnabled( bool x )
+{
+  GLComponent	*t = glTexture( ViewState() );
+  if( t )
+  {
+    if( t != this )
+      t->setGeometryShaderEnabled( x );
+    else
+      GLComponent::setGeometryShaderEnabled( x );
+    glSetChanged( glTEXENV );
+    glSetChanged( glBODY );
+  }
+}
+
+
 bool GLMObject::glTexImageChanged( unsigned tex ) const
 {
   const GLComponent	*t = glTexture( ViewState() );

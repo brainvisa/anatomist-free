@@ -134,6 +134,9 @@ namespace anatomist
     virtual const GLComponent* glTexture( const ViewState & ,
                                           unsigned n = 0 ) const;
     virtual std::string viewStateID( glPart part, const ViewState & ) const;
+    virtual std::string glGeometryShaderTemplate() const override;
+    virtual bool glGeometryShaderEnabled() const override;
+    virtual void setGeometryShaderEnabled(bool enabled) override;
 
   protected:
     /** get to geometry object referential before drawing.

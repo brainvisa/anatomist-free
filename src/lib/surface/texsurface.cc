@@ -239,7 +239,7 @@ MObject::const_iterator ATexSurface::find( const AObject *obj ) const
 
 void ATexSurface::update( const Observable* observable, void* arg )
 {
-  //cout << "ATexSurface::update: " << this << ", obs: " << observable << endl;
+  cout << "ATexSurface::update: " << this << ", obs: " << observable << endl;
 
   AObject::update( observable, arg );
 
