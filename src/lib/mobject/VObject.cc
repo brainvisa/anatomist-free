@@ -43,6 +43,7 @@
 #include <anatomist/application/settings.h>
 #include <anatomist/application/Anatomist.h>
 #include <anatomist/color/paletteList.h>
+#include <anatomist/color/colortraits.h>
 #include <anatomist/reference/Geometry.h>
 #include <aims/math/mathelem.h>
 #include <graph/tree/tree.h>
@@ -516,6 +517,7 @@ VObject::VObject( AObject * vol )
   insert( vol );
 
   createDefaultPalette();
+  adjustPalette();
   setReferentialInheritance( vol );
 }
 
@@ -748,10 +750,23 @@ bool VObject::makeTransferFunctionTexture( GLuint texName ) const
   const carto::Volume<AimsRGBA> *cols = objpal->colors();
   int N = cols->getSizeX();
 
+  float pmin = objpal->min1();
+  float pmax = objpal->max1();
+  if( objpal->zeroCenteredAxis1() )
+  {
+    pmax = std::max( std::abs(pmin), std::abs(pmax) );
+    pmin = - pmax;
+  }
+  ColorTraits<float>	coltraits(
+    objpal, -int(N / 2), int((N - 1) / 2),
+    pmin,
+    pmax,
+    objpal->relValue1( static_cast<const GLComponent *>( this ), 0. ) );
   std::vector<unsigned char> data( N * 4 );
   for( int i = 0; i < N; ++i )
   {
-    AimsRGBA rgb = cols->at( i );
+    // AimsRGBA rgb = cols->at( i );
+    AimsRGBA rgb = coltraits.color( i - int(N/2) );
     data[i*4+0] = rgb.red();
     data[i*4+1] = rgb.green();
     data[i*4+2] = rgb.blue();
@@ -858,9 +873,10 @@ void VObject::createDefaultPalette( const string & name )
             xrgb.red() = rgb.red();
             xrgb.green() = rgb.green();
             xrgb.blue() = rgb.blue();
-            xrgb.alpha() = (unsigned char) sqrt(
-              (double)( aims::sqr( rgb.red() )
-              + aims::sqr( rgb.green() ) + aims::sqr( rgb.blue() ) ) );
+            xrgb.alpha() = (unsigned char) (
+              sqrt( (double)( aims::sqr( rgb.red() )
+                    + aims::sqr( rgb.green() ) + aims::sqr( rgb.blue() ) ) )
+              / sqrt(3.) );
           }
           theAnatomist->palettes().push_back( apal );
         }
@@ -937,15 +953,26 @@ void VObject::updateObjectUniforms(QOpenGLShaderProgram* shader)
 
   shader->setUniformValue("u_bmin", d->bmin[0], d->bmin[1], d->bmin[2]);
   shader->setUniformValue("u_bmax", d->bmax[0], d->bmax[1], d->bmax[2]);
-  shader->setUniformValue("u_volumeMax", d->volumeMax);
-  shader->setUniformValue("u_volumeMin", d->volumeMin);
+  // shader->setUniformValue("u_volumeMax", d->volumeMax);
+  // shader->setUniformValue("u_volumeMin", d->volumeMin);
   shader->setUniformValue( "u_colorVolume", d->colorVolume ? 1 : 0 );
 
   const AObjectPalette *objpal = getOrCreatePalette();
   float pmin = objpal ? (float)objpal->min1() : 0.0f;
   float pmax = objpal ? (float)objpal->max1() : 1.0f;
-  shader->setUniformValue("u_paletteMin", pmin);
-  shader->setUniformValue("u_paletteMax", pmax);
+  if( objpal->zeroCenteredAxis1() )
+  {
+    pmax = std::max( std::abs(pmin), std::abs(pmax) );
+    pmin = - pmax;
+  }
+  shader->setUniformValue("u_volumeMax",
+                          float( objpal->absValue1( glAPI(), pmax ) ) );
+  shader->setUniformValue("u_volumeMin",
+                          float( objpal->absValue1( glAPI(), pmin ) ) );
+  shader->setUniformValue("u_paletteMin", 0.f);
+  shader->setUniformValue("u_paletteMax", 1.f);
+  // shader->setUniformValue("u_paletteMin", pmin);
+  // shader->setUniformValue("u_paletteMax", pmax);
 }
 
 bool VObject::renderingIsObserverDependent() const
