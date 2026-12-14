@@ -199,22 +199,24 @@ class GradientPaletteWidget(qtgui.QWidget):
             pal = obj.getOrCreatePalette()
             glapi = obj.glAPI()
             if glapi:
-                extr = glapi.glTexExtrema()
-                sz = extr.maxquant[0] - extr.minquant[0]
-                pmin = extr.minquant[0] + sz * pal.min1()
-                pmax = extr.minquant[0] + sz * pal.max1()
+                # extr = glapi.glTexExtrema()
+                pmin = pal.absValue1(glapi, pal.min1())
+                pmax = pal.absValue1(glapi, pal.max1())
+                if pal.zeroCenteredAxis1():
+                    pmax = max([abs(pmin), abs(pmax)])
+                    pmin = -pmax
                 self._gradw.setBounds(pmin, pmax)
             self._changing = True
             if pal:
                 rpal = pal.refPalette()
                 try:
                     grads = rpal.header()['palette_gradients']
-                except:
+                except Exception:
                     grads = None
                 if grads:
                     try:
                         gradmode = rpal.header()['palette_gradients_mode']
-                    except:
+                    except Exception:
                         gradmode = None
                     if gradmode == 'HSV':
                         self._gradw.newHsv()
