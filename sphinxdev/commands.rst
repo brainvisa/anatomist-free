@@ -1,4 +1,3 @@
-
 =========================
 Anatomist commands system
 =========================
@@ -216,6 +215,7 @@ Commands definition
   * :ref:`SetControl`
   * :ref:`SetMaterial`
   * :ref:`SetObjectPalette`
+  * :ref:`SetShader`
   * :ref:`ShowObject`
   * :ref:`SliceParams`
   * :ref:`TexturingParams`
@@ -3005,6 +3005,90 @@ SetObjectPalette
   </table>
 
 
+.. _SetShader:
+
+SetShader
+---------
+
+.. raw:: html
+
+  <b>New in Anatomist 7.0</b><br>
+  Sets the shader modules of objects (illumination model, effects), and the values of their parameters. Shader modules are registered by Anatomist and by plugins, either in C++ or as <tt>.glsl</tt> module files in the <tt>shaders/modules</tt> resource directories. Their names have the form <tt>&lt;owner&gt;.&lt;module&gt;</tt>, e.g. <tt>anatomist.blinnPhong</tt>, <tt>anatomist.lambert</tt>, <tt>anatomist.fresnel</tt>.<br>
+  Changes are applied in this order: <tt>modules</tt> (replaces the whole list), then <tt>add_modules</tt>, then <tt>remove_modules</tt>, then <tt>parameters</tt>.<br>
+  The Shader tab of the object Rendering window records its changes with this command, so they appear in the history and can be replayed.
+
+  <table width="100%" class="docutils">
+  <thead>
+    <tr>
+      <th><b>Attribute:</b></th>
+      <th><b>Type:</b></th>
+      <th><b>Description:</b></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><tt>objects</tt></td>
+      <td><tt>int_vector</tt></td>
+      <td id="txt">IDs of the target objects. Objects without OpenGL rendering are skipped.</td>
+    </tr>
+    <tr>
+      <td><tt>modules</tt></td>
+      <td><tt>string_vector</tt> (optional)</td>
+      <td id="txt">
+        Complete list of modules of the objects: it replaces the current one. An empty list removes all modules. At most one illumination model may be given.
+      </td>
+    </tr>
+    <tr>
+      <td><tt>add_modules</tt></td>
+      <td><tt>string_vector</tt> (optional)</td>
+      <td id="txt">Modules to add to the current ones.</td>
+    </tr>
+    <tr>
+      <td><tt>remove_modules</tt></td>
+      <td><tt>string_vector</tt> (optional)</td>
+      <td id="txt">Modules to remove.</td>
+    </tr>
+    <tr>
+      <td><tt>parameters</tt></td>
+      <td><tt><a href="#dicttype">dictionary</a></tt> (optional)</td>
+      <td id="txt">
+        Parameter values, by module then by parameter: <tt>{ module: { parameter: values } }</tt>. A value is a number, or a list of numbers for vector and color parameters (one value per component; colors are RGBA in [0, 1], booleans are 0 or 1). An empty list resets the parameter to the module default.<br>
+        The parameters of a module, with their types, ranges and defaults, are declared by the module (<tt>//@param</tt> lines of a module file, or <tt>IShaderModule::parameters()</tt>) and appear in the Shader tab of the Rendering window.
+      </td>
+    </tr>
+  </tbody>
+  </table>
+
+  <p><b>Notes:</b></p>
+  <ul>
+    <li>Window effects (fog, depth peeling, and plugin modules declared with <tt>scope=window</tt>) are not set per object but per window: see the <tt>fog</tt> option of <a href="#windowconfig">WindowConfig</a>, and the Shader tab of the 3D window settings.</li>
+    <li>A module that does not fit an object (restricted to other object types with <tt>objects=</tt> / <tt>exclude=</tt>, or whose code cannot be inserted in, or does not compile with, the shader templates of the object) is kept in the object settings but ignored when drawing, with a warning printed once per object type and module. Unknown module names are reported the same way.</li>
+  </ul>
+
+  <p><b>Examples:</b></p>
+
+::
+
+  # Python
+  a.execute( 'SetShader', objects=[ mesh ],
+             add_modules=[ 'anatomist.lambert', 'monplugin.contour' ],
+             parameters={ 'monplugin.contour': { 'width': 2.0,
+                                                 'tint': [ 1, 0, 1, 0.5 ] } } )
+
+  # back to the default value of a parameter
+  a.execute( 'SetShader', objects=[ mesh ],
+             parameters={ 'monplugin.contour': { 'width': [] } } )
+
+  # command file (.his)
+  *BEGIN TREE EXECUTE
+  *BEGIN TREE SetShader
+  objects        1
+  modules        anatomist.lambert monplugin.contour
+  parameters     { '__syntax__' : 'dictionary', 'monplugin.contour' : { 'width' : 2.0 } }
+  *END
+  *END
+
+
 .. _ShowObject:
 
 ShowObject
@@ -3319,7 +3403,8 @@ WindowConfig
     <tr>
       <td valign="top"><tt>fog</tt></td>
       <td valign="top"><tt>int</tt> (optional)</td>
-      <td valign="top">enables (1) or disables (0) fog</td>
+      <td valign="top">enables (1) or disables (0) fog.<br>
+        <b>Changed in Anatomist 7.0</b>: the fog is the <tt>anatomist.fog</tt> window shader effect. Its color follows the window background unless another color is chosen in the Shader tab of the 3D window settings.</td>
     </tr>
     <tr>
       <td valign="top"><tt>geometry</tt></td>
@@ -3697,7 +3782,3 @@ PaintParams
     </tr>
   </tbody>
   </table>
-
-
-
-

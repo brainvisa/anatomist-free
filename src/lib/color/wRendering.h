@@ -98,10 +98,6 @@ private:
   void updateShaderTab();
   /// (re)creates the controls of the parameters of the active modules
   void buildParameterControls();
-  /// creates the control of one parameter
-  QWidget* parameterControl( const std::string & module,
-                             const anatomist::ShaderParameter & param,
-                             const std::vector<float> & value );
   /// first selected object that has a GL API, or null
   anatomist::GLComponent* firstGLComponent() const;
   /// replaces the illumination model of the selected objects ("": none)

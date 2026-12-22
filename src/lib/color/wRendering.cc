@@ -50,6 +50,7 @@
 #include <anatomist/commands/cSetShader.h>
 #include <anatomist/surface/glcomponent.h>
 #include <anatomist/surface/shaderModuleRegistry.h>
+#include <anatomist/color/shaderParameterWidgets.h>
 #include <QDoubleValidator>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -768,199 +769,19 @@ void RenderingWindow::buildParameterControls()
       carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( name );
       if( m.isNull() )
         continue;
-      vector<ShaderParameter> params = m->parameters();
-      if( params.empty() )
-        continue;
-      any = true;
-
-      /* one collapsible section per module: a header button with an arrow,
-         which shows or hides the body holding the parameter controls. The
-         open sections are remembered in _privdata->expandedModules, since
-         this panel is rebuilt each time a module is added or removed. */
-      bool open = _privdata->expandedModules.count( name ) != 0;
-
-      QToolButton *header = new QToolButton;
-      header->setText( QString::fromStdString( name ) );
-      header->setToolButtonStyle( Qt::ToolButtonTextBesideIcon );
-      header->setArrowType( open ? Qt::DownArrow : Qt::RightArrow );
-      header->setAutoRaise( true );   // flat, like a title
-      QFont font = header->font();
-      font.setBold( true );
-      header->setFont( font );
-      vl->addWidget( header );
-
-      QWidget *body = new QWidget;
-      QFormLayout *fl = new QFormLayout( body );
-      fl->setContentsMargins( 16, 0, 0, 4 );  // indented under the header
-      for( const ShaderParameter & p : params )
-        fl->addRow( QString::fromStdString( p.label.empty() ? p.name
-                                                            : p.label ),
-                    parameterControl( name, p,
-                                      glc->shaderParameter( name, p.name ) ) );
-      body->setVisible( open );
-      vl->addWidget( body );
-
-      connect( header, &QToolButton::clicked, this,
-               [ this, name, header, body ]()
-               {
-                 bool show = !body->isVisible();
-                 body->setVisible( show );
-                 header->setArrowType( show ? Qt::DownArrow
-                                            : Qt::RightArrow );
-                 if( show )
-                   _privdata->expandedModules.insert( name );
-                 else
-                   _privdata->expandedModules.erase( name );
-               } );
+      // one collapsible section per module (shaderParameterWidgets.h): the
+      // values shown are those of the first object, changes go to all
+      any |= shaderwidgets::addModuleSection(
+        vl, name, m->parameters(),
+        [ glc, name ]( const string & param )
+        { return glc->shaderParameter( name, param ); },
+        [ this, name ]( const string & param, const vector<float> & v )
+        { setParameterValue( name, param, v ); },
+        _privdata->expandedModules, this );
     }
 
   if( !any )
     vl->addWidget( new QLabel( tr( "No parameter" ) ) );
-}
-
-
-QWidget* RenderingWindow::parameterControl( const string & module,
-                                            const ShaderParameter & p,
-                                            const vector<float> & current )
-{
-  unsigned n = ShaderParameter::components( p.type );
-  vector<float> value = current;
-  value.resize( n, 0.f );
-  const string param = p.name;
-  float minimum = p.minimum, maximum = p.maximum;
-  if( maximum <= minimum )
-  {
-    minimum = -1e6f;
-    maximum = 1e6f;
-  }
-
-  switch( p.type )
-  {
-    case ShaderParameter::Bool:
-    {
-      QCheckBox *cb = new QCheckBox;
-      cb->setChecked( value[0] != 0.f );
-      connect( cb, &QCheckBox::toggled, this,
-               [ this, module, param ]( bool on )
-               {
-                 setParameterValue( module, param, { on ? 1.f : 0.f } );
-               } );
-      return cb;
-    }
-
-    case ShaderParameter::Int:
-    {
-      QSpinBox *sb = new QSpinBox;
-      sb->setRange( (int) minimum, (int) maximum );
-      sb->setValue( (int) value[0] );
-      connect( sb, QOverload<int>::of( &QSpinBox::valueChanged ), this,
-               [ this, module, param ]( int v )
-               {
-                 setParameterValue( module, param, { (float) v } );
-               } );
-      return sb;
-    }
-
-    case ShaderParameter::Float:
-    {
-      // slider (0 to 1000) + spin box, kept in sync
-      QWidget *w = new QWidget;
-      QHBoxLayout *hl = new QHBoxLayout( w );
-      hl->setContentsMargins( 0, 0, 0, 0 );
-      QSlider *slider = new QSlider( Qt::Horizontal );
-      slider->setRange( 0, 1000 );
-      QDoubleSpinBox *sb = new QDoubleSpinBox;
-      sb->setDecimals( 3 );
-      sb->setRange( minimum, maximum );
-      sb->setSingleStep( ( maximum - minimum ) / 100. );
-      sb->setValue( value[0] );
-      slider->setValue( (int) std::lround( ( value[0] - minimum )
-                                           / ( maximum - minimum ) * 1000. ) );
-      hl->addWidget( slider, 1 );
-      hl->addWidget( sb );
-
-      // moving the slider sets the spin box, which applies the value
-      connect( slider, &QSlider::valueChanged, this,
-               [ sb, minimum, maximum ]( int i )
-               {
-                 sb->setValue( minimum + ( maximum - minimum ) * i / 1000. );
-               } );
-      connect( sb, QOverload<double>::of( &QDoubleSpinBox::valueChanged ),
-               this,
-               [ this, module, param, slider, minimum, maximum ]( double v )
-               {
-                 // update the slider without looping back into the spin box
-                 slider->blockSignals( true );
-                 slider->setValue( (int) std::lround(
-                   ( v - minimum ) / ( maximum - minimum ) * 1000. ) );
-                 slider->blockSignals( false );
-                 setParameterValue( module, param, { (float) v } );
-               } );
-      return w;
-    }
-
-    case ShaderParameter::Color:
-    {
-      QPushButton *button = new QPushButton;
-      button->setMaximumWidth( 48 );
-      auto setIcon = [ button ]( const vector<float> & c )
-      {
-        QPixmap pix( 32, 16 );
-        pix.fill( QColor::fromRgbF( c[0], c[1], c[2] ) );
-        button->setIcon( pix );
-      };
-      setIcon( value );
-      connect( button, &QPushButton::clicked, this,
-               [ this, module, param, button, setIcon ]()
-               {
-                 GLComponent *glc = firstGLComponent();
-                 if( !glc )
-                   return;
-                 vector<float> c = glc->shaderParameter( module, param );
-                 c.resize( 4, 1.f );
-                 int alpha = (int) ( c[3] * 255.9 );
-                 QColor col = QAColorDialog::getColor(
-                   QColor::fromRgbF( c[0], c[1], c[2] ), this,
-                   param.c_str(), &alpha, 0 );
-                 if( !col.isValid() )
-                   return;
-                 vector<float> v = { (float) col.redF(), (float) col.greenF(),
-                                     (float) col.blueF(), alpha / 255.f };
-                 setIcon( v );
-                 setParameterValue( module, param, v );
-               } );
-      return button;
-    }
-
-    default:  // Vec2, Vec3, Vec4: one spin box per component
-    {
-      QWidget *w = new QWidget;
-      QHBoxLayout *hl = new QHBoxLayout( w );
-      hl->setContentsMargins( 0, 0, 0, 0 );
-      vector<QDoubleSpinBox *> boxes;
-      for( unsigned i = 0; i < n; ++i )
-      {
-        QDoubleSpinBox *sb = new QDoubleSpinBox;
-        sb->setDecimals( 3 );
-        sb->setRange( minimum, maximum );
-        sb->setSingleStep( ( maximum - minimum ) / 100. );
-        sb->setValue( value[i] );
-        hl->addWidget( sb );
-        boxes.push_back( sb );
-      }
-      for( QDoubleSpinBox *sb : boxes )
-        connect( sb, QOverload<double>::of( &QDoubleSpinBox::valueChanged ),
-                 this, [ this, module, param, boxes ]( double )
-                 {
-                   vector<float> v;
-                   for( QDoubleSpinBox *b : boxes )
-                     v.push_back( (float) b->value() );
-                   setParameterValue( module, param, v );
-                 } );
-      return w;
-    }
-  }
-  return nullptr;  // not reached: every type is handled above
 }
 
 

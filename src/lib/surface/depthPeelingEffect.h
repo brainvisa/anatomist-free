@@ -44,6 +44,15 @@ namespace anatomist
   * fragment alpha. Its Begin snippet writes a default depth, so that every
   * path of main() writes gl_FragDepth, including early returns (selection
   * pass); its Call snippet overwrites it with the depth of the final color.
+  *
+  * Parameters (window parameters, see GLWidgetManager::windowShaderParameter()):
+  * - \c layers (int, 1 to 16, default 8): number of layers. Not a shader
+  *   value: GLWidgetManager stores it as nbLayers() and reallocates the
+  *   layer textures when it changes.
+  * - \c opaqueFirst (bool, default false): opaque fragments are peeled
+  *   before transparent ones at equal depth (u_opaqueFirst).
+  * Their automatic uniforms (u_anatomist_depthPeeling_...) are declared
+  * but unused: the module sets its own uniforms in setupSceneUniforms().
   */
   class DepthPeelingEffect : public IShaderModule
   {
@@ -53,6 +62,7 @@ namespace anatomist
       std::string name() const override { return shadermodules::DepthPeeling; }
       ShaderKind kind() const override { return ShaderKind::Effect; }
       EffectPhase phase() const override { return EffectPhase::Output; }
+      std::vector<ShaderParameter> parameters() const override;
 
       std::string snippet( ShaderStage stage, ShaderSlot slot ) const override;
 

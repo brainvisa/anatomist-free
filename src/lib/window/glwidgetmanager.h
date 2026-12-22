@@ -285,7 +285,9 @@ namespace anatomist
     void removeWindowShaderModule( const std::string & name );
 
     /** Value of a parameter of a window effect: the value set by
-        setWindowShaderParameter(), or else the module default. */
+        setWindowShaderParameter() (the user's choice), or else the one set
+        by setWindowShaderParameterDefault() (the window's), or else the
+        module default. */
     std::vector<float> windowShaderParameter( const std::string & module,
                                               const std::string & parameter )
       const;
@@ -294,6 +296,18 @@ namespace anatomist
     void setWindowShaderParameter( const std::string & module,
                                    const std::string & parameter,
                                    const std::vector<float> & value );
+    /** Window default of a parameter of a window effect, used while the
+        user has set no value: e.g. the fog color follows the background
+        color (RenderContext::setupOpenGLState()) until a color is chosen
+        in the Shader tab. An empty value removes it. */
+    void setWindowShaderParameterDefault( const std::string & module,
+                                          const std::string & parameter,
+                                          const std::vector<float> & value );
+    /// true if the user has set a value (setWindowShaderParameter())
+    bool hasWindowShaderParameter( const std::string & module,
+                                   const std::string & parameter ) const;
+    /** Number of depth peeling layers, 1 to 16. Also the "layers" parameter
+        of the depth peeling module (windowShaderParameter()). */
     int nbLayers() const;
     void setNbLayers( int n );
     int currentLayer() const;

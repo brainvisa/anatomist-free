@@ -239,6 +239,9 @@ struct GLWidgetManager::Private
   std::set<std::string> windowModules;
   std::map<std::string, std::map<std::string, std::vector<float> > >
     windowParameters;
+  // window defaults of these parameters (setWindowShaderParameterDefault())
+  std::map<std::string, std::map<std::string, std::vector<float> > >
+    windowParameterDefaults;
   std::vector<QOpenGLFramebufferObject*> fbos;
   std::vector<QOpenGLTexture*> depthTextures;
   std::vector<QOpenGLTexture*> keyTextures;
@@ -2926,6 +2929,10 @@ void GLWidgetManager::removeWindowShaderModule( const std::string & name )
 std::vector<float> GLWidgetManager::windowShaderParameter(
   const std::string & module, const std::string & parameter ) const
 {
+  // the number of depth peeling layers is stored as nbLayers()
+  if( module == shadermodules::DepthPeeling && parameter == "layers" )
+    return { float( _pd->nbLayers ) };
+
   auto im = _pd->windowParameters.find( module );
   if( im != _pd->windowParameters.end() )
   {
@@ -2934,7 +2941,16 @@ std::vector<float> GLWidgetManager::windowShaderParameter(
       return ip->second;
   }
 
-  // not set on this window: default declared by the module
+  // not set by the user: window default
+  auto id = _pd->windowParameterDefaults.find( module );
+  if( id != _pd->windowParameterDefaults.end() )
+  {
+    auto ip = id->second.find( parameter );
+    if( ip != id->second.end() )
+      return ip->second;
+  }
+
+  // default declared by the module
   carto::rc_ptr<IShaderModule> mod = ShaderModuleRegistry::module( module );
   if( !mod.isNull() )
     for( const ShaderParameter & p : mod->parameters() )
@@ -2948,6 +2964,16 @@ void GLWidgetManager::setWindowShaderParameter(
   const std::string & module, const std::string & parameter,
   const std::vector<float> & value )
 {
+  // the number of depth peeling layers is not a shader value but the number
+  // of layer textures: setNbLayers() reallocates them (empty: default)
+  if( module == shadermodules::DepthPeeling && parameter == "layers" )
+  {
+    int n = value.empty() ? 8 : int( value[0] + 0.5f );
+    if( n != _pd->nbLayers )
+      setNbLayers( n );
+    return;
+  }
+
   if( value.empty() )
   {
     auto im = _pd->windowParameters.find( module );
@@ -2961,6 +2987,33 @@ void GLWidgetManager::setWindowShaderParameter(
   else
     _pd->windowParameters[ module ][ parameter ] = value;
 }
+
+void GLWidgetManager::setWindowShaderParameterDefault(
+  const std::string & module, const std::string & parameter,
+  const std::vector<float> & value )
+{
+  if( value.empty() )
+  {
+    auto im = _pd->windowParameterDefaults.find( module );
+    if( im != _pd->windowParameterDefaults.end() )
+    {
+      im->second.erase( parameter );
+      if( im->second.empty() )
+        _pd->windowParameterDefaults.erase( im );
+    }
+  }
+  else
+    _pd->windowParameterDefaults[ module ][ parameter ] = value;
+}
+
+
+bool GLWidgetManager::hasWindowShaderParameter(
+  const std::string & module, const std::string & parameter ) const
+{
+  auto im = _pd->windowParameters.find( module );
+  return im != _pd->windowParameters.end() && im->second.count( parameter );
+}
+
 
 int GLWidgetManager::nbLayers() const
 {
@@ -3013,8 +3066,11 @@ int GLWidgetManager::depthPeelingKeyUnitTexture() const
 
 int GLWidgetManager::depthPeelingOpaqueFirst() const
 {
-  //jordan to do : add a button on the GUI to set this parameter :  0 transparent first, 1 opaque first
-  return 0;
+  // parameter "opaqueFirst" of the depth peeling module (Shader tab of the
+  // window settings): 0 transparent first, 1 opaque first
+  std::vector<float> v
+    = windowShaderParameter( shadermodules::DepthPeeling, "opaqueFirst" );
+  return !v.empty() && v[0] != 0.f ? 1 : 0;
 }
 
 ClipPlaneState& GLWidgetManager::clipState() const

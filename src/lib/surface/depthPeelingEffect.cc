@@ -9,6 +9,25 @@ DepthPeelingEffect::DepthPeelingEffect()
 {
 }
 
+std::vector<ShaderParameter> DepthPeelingEffect::parameters() const
+{
+  ShaderParameter layers;
+  layers.name = "layers";
+  layers.type = ShaderParameter::Int;
+  layers.defaultValue = { 8.f };
+  layers.minimum = 1.f;
+  layers.maximum = 16.f;   // blend.fs composites at most 16 layers
+  layers.label = "Layers";
+
+  ShaderParameter opaqueFirst;
+  opaqueFirst.name = "opaqueFirst";
+  opaqueFirst.type = ShaderParameter::Bool;
+  opaqueFirst.defaultValue = { 0.f };
+  opaqueFirst.label = "Opaque first";
+
+  return { layers, opaqueFirst };
+}
+
 std::string DepthPeelingEffect::snippet( ShaderStage stage, ShaderSlot slot ) const
 {
   // default depth, written first in main(): paths that return before the

@@ -35,6 +35,13 @@
 #include <anatomist/window3D/wTools3D.h>
 #include <anatomist/window3D/window3D.h>
 #include <anatomist/window/glwidget.h>
+#include <anatomist/window/glwidgetmanager.h>
+#include <anatomist/surface/shaderModuleRegistry.h>
+#include <anatomist/surface/shaderTypes.h>
+#include <anatomist/color/shaderParameterWidgets.h>
+#include <QTabWidget>
+#include <map>
+#include <set>
 #include <qlayout.h>
 #include <qcheckbox.h>
 #include <qbuttongroup.h>
@@ -59,13 +66,25 @@ struct Tools3DWindow::Private
   QCheckBox	*cull;
   QCheckBox	*flatpoly;
   QCheckBox	*smooth;
-  QCheckBox	*fog;
   QCheckBox     *poly_zsort;
   QGroupBox	*clip;
   QButtonGroup  *clipbg;
   QSpinBox	*cld;
   bool		destroying;
   QCheckBox	*cursor;
+
+  // Shader tab
+  QVBoxLayout                  *effectsLayout = nullptr;
+  QWidget                      *effectsWidget = nullptr; // rebuilt on change
+  map<string, QCheckBox *>     effectBoxes;   // window effect -> check box
+  QVBoxLayout                  *paramsLayout = nullptr;
+  QWidget                      *paramsWidget = nullptr; // rebuilt on change
+  set<string>                  expandedModules; // open parameter sections
+  set<string>                  paramModules;  // modules shown in Parameters
+  bool                         paramsBuilt = false;
+  int                          registryListener = -1;
+  // set while the code (not the user) changes the controls
+  bool                         operating = false;
 };
 
 
@@ -103,7 +122,14 @@ Tools3DWindow::Tools3DWindow( AWindow3D *win )
   win->addObserver( this );
 
   setWindowTitle( tr( "3D settings : " ) + _window->Title().c_str() );
-  QVBoxLayout	*mainlay = new QVBoxLayout( this );
+  QVBoxLayout *toplay = new QVBoxLayout( this );
+  toplay->setContentsMargins( 5, 5, 5, 5 );
+  QTabWidget *tabs = new QTabWidget( this );
+  toplay->addWidget( tabs );
+
+  // "General" tab: the historical settings
+  QWidget *general = new QWidget;
+  QVBoxLayout	*mainlay = new QVBoxLayout( general );
   mainlay->setContentsMargins( 10, 10, 10, 10 );
   mainlay->setSpacing( 5 );
 
@@ -223,10 +249,6 @@ Tools3DWindow::Tools3DWindow( AWindow3D *win )
         "cases (polygons should be sorted by depth), and it can "
         "be very slow</p>" ) );
   smooth->setChecked( _window->smoothing() );
-  QCheckBox	*fog = new QCheckBox( tr( "Fog" ), this );
-  d->fog = fog;
-  fog->setToolTip( tr( "Use fog (useful only in perspective mode" ) );
-  d->fog->setChecked( _window->fog() );
   QCheckBox     *poly_zsort = new QCheckBox( tr( "Depth sorting of polygons" ),
                                              this );
   d->poly_zsort = poly_zsort;
@@ -277,29 +299,7 @@ Tools3DWindow::Tools3DWindow( AWindow3D *win )
   cld->setValue( (int) ( _window->clipDistance() * 100 ) );
   vlay->addStretch( 1 );
 
-  // depth peeling tag
-  QGroupBox *dpg = new QGroupBox( tr( "Transparency improvement:" ), this );
-  vlay = new QVBoxLayout( dpg );
-  QCheckBox *dpeel = new QCheckBox( tr( "Use slower-but-better "
-                                        "transparency rendering algorithm" 
-                                      ), dpg );
-  vlay->addWidget( dpeel );
-  QWidget *dppb = new QWidget( dpg );
-  vlay->addWidget( dppb );
-  hlay = new QHBoxLayout( dppb );
-  hlay->setSpacing( 10 );
-  hlay->setContentsMargins( 0, 0, 0, 0 );
-  hlay->addWidget( new QLabel( tr( 
-    "Number of rendering passes (0=as necessary)" ), dppb ) );
-  QSpinBox	*dppass = new QSpinBox( dppb );
-  hlay->addWidget( dppass );
-
-  GLWidgetManager	*da = static_cast<GLWidgetManager *>( win->view() );
-  if( !da->depthPeelingAllowed() )
-    dpg->setEnabled( false );
-  dpeel->setChecked( da->useDepthPeeling() );
-  dppass->setValue( (int) da->nbLayers() );
-  vlay->addStretch( 1 );
+  // fog and depth peeling: Shader tab (window effects)
 
   // window saving modes
   QGroupBox	*wsg = new QGroupBox( tr( "Window saving modes:" ), this );
@@ -323,6 +323,7 @@ Tools3DWindow::Tools3DWindow( AWindow3D *win )
   wsgg->addButton( wsl, 4 );
   vlay->addStretch( 1 );
 
+  GLWidgetManager	*da = glManager();
   int	savem = da->otherBuffersSaveMode();
   wsrgb->setChecked( savem & 1 );
   wsa->setChecked( savem & 2 );
@@ -339,11 +340,20 @@ Tools3DWindow::Tools3DWindow( AWindow3D *win )
   mainlay->addWidget( cull );
   mainlay->addWidget( flatpoly );
   mainlay->addWidget( smooth );
-  mainlay->addWidget( fog );
   mainlay->addWidget( poly_zsort );
   mainlay->addWidget( clip );
-  mainlay->addWidget( dpg );
   mainlay->addWidget( wsg );
+
+  tabs->addTab( general, tr( "General" ) );
+  tabs->addTab( buildShaderTab(), tr( "Shader" ) );
+  // module files added, removed or reloaded while Anatomist runs
+  d->registryListener = ShaderModuleRegistry::addChangeListener(
+    [ this ]()
+    {
+      fillWindowEffects();
+      d->paramsBuilt = false;  // a module's parameters may have changed
+      updateShaderTab();
+    } );
 
   connect( d->cursor, SIGNAL( stateChanged( int ) ), this, 
 	   SLOT( setCursorVisibility( int ) ) );
@@ -366,13 +376,8 @@ Tools3DWindow::Tools3DWindow( AWindow3D *win )
 	   SLOT( setFlatShading( bool ) ) );
   connect( smooth, SIGNAL( toggled( bool ) ), this, 
 	   SLOT( setSmoothing( bool ) ) );
-  connect( fog, SIGNAL( toggled( bool ) ), this, SLOT( setFog( bool ) ) );
   connect( poly_zsort, SIGNAL( toggled( bool ) ),
            this, SLOT( setPolygonsSorting( bool ) ) );
-  connect( dpeel, SIGNAL( toggled( bool ) ), this,
-	   SLOT( enableDepthPeeling( bool ) ) );
-  connect( dppass, SIGNAL( valueChanged( int ) ), this, 
-	   SLOT( setDepthPeelingPasses( int ) ) );
   connect( wsgg, SIGNAL( idClicked( int ) ), this,
 	   SLOT( toggleSavingMode( int ) ) );
 }
@@ -381,6 +386,7 @@ Tools3DWindow::Tools3DWindow( AWindow3D *win )
 Tools3DWindow::~Tools3DWindow()
 {
   d->destroying = true;
+  ShaderModuleRegistry::removeChangeListener( d->registryListener );
   _window->deleteObserver( this );
   _window->toolsWinDestroyed();
   cleanupObserver();
@@ -413,6 +419,7 @@ void Tools3DWindow::update( const Observable*, void* arg )
   d->cld->setValue( (int) ( _window->clipDistance() * 100 ) );
   d->smooth->setChecked( _window->smoothing() );
   setButtonState( d->cursor, _window->hasSelfCursor() );
+  updateShaderTab();  // fog or depth peeling may have been set by a command
 
   blockSignals( false );
 }
@@ -519,16 +526,15 @@ void Tools3DWindow::setPolygonsSorting( bool x )
 
 void Tools3DWindow::enableDepthPeeling( bool x )
 {
-  GLWidgetManager *da = static_cast<GLWidgetManager *>( _window->view() );
-  da->setUseDepthPeeling( x );
+  glManager()->setUseDepthPeeling( x );
   _window->Refresh();
 }
 
 
 void Tools3DWindow::setDepthPeelingPasses( int n )
 {
-  GLWidgetManager *da = static_cast<GLWidgetManager *>( _window->view() );
-  da->setNbLayers( (unsigned) n );
+  // 1 to 16 layers (blend.fs composites at most 16)
+  glManager()->setNbLayers( n );
   _window->Refresh();
 }
 
@@ -561,4 +567,178 @@ void Tools3DWindow::setCursorVisibility( int x )
 }
 
 
+// ---------------------------------------------------------------------------
+// Shader tab
+// ---------------------------------------------------------------------------
 
+/* Window effects are the shader modules added to the program of every
+   object of the window (GLWidgetManager::windowShaderModules()): those
+   declared window-only (IShaderModule::windowOnly(), scope=window in a
+   module file), such as anatomist.fog, anatomist.depthPeeling and plugin
+   effects. Per-object modules are in the object Rendering window.
+
+   Qt notes: see wRendering.cpp. Handlers test d->operating, set while the
+   code itself changes the controls (setChecked() emits toggled() too). */
+
+GLWidgetManager* Tools3DWindow::glManager() const
+{
+  return static_cast<GLWidgetManager *>( _window->view() );
+}
+
+
+QWidget* Tools3DWindow::buildShaderTab()
+{
+  QWidget *tab = new QWidget;
+  QVBoxLayout *vl = new QVBoxLayout( tab );
+  vl->setContentsMargins( 10, 10, 10, 10 );
+
+  QGroupBox *effects = new QGroupBox( tr( "Window effects" ) );
+  effects->setToolTip(
+    tr( "<p align=\"justify\">Shader effects applied to every object of "
+        "this window. Per-object effects are set in the Rendering window of "
+        "the objects.</p>" ) );
+  d->effectsLayout = new QVBoxLayout( effects );
+  vl->addWidget( effects );
+
+  QGroupBox *params = new QGroupBox( tr( "Parameters" ) );
+  d->paramsLayout = new QVBoxLayout( params );
+  vl->addWidget( params );
+  vl->addStretch( 1 );
+
+  fillWindowEffects();
+  updateShaderTab();
+  return tab;
+}
+
+
+void Tools3DWindow::fillWindowEffects()
+{
+  bool wasOperating = d->operating;
+  d->operating = true;
+
+  delete d->effectsWidget;  // deletes the previous check boxes
+  d->effectBoxes.clear();
+  QWidget *w = new QWidget;
+  QVBoxLayout *el = new QVBoxLayout( w );
+  el->setContentsMargins( 0, 0, 0, 0 );
+  GLWidgetManager *da = glManager();
+
+  for( const string & n
+         : ShaderModuleRegistry::moduleNames( ShaderKind::Effect ) )
+  {
+    carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( n );
+    if( m.isNull() || !m->windowOnly() )
+      continue;
+    QCheckBox *cb = new QCheckBox( QString::fromStdString( n ) );
+    el->addWidget( cb );
+    d->effectBoxes[ n ] = cb;
+    connect( cb, &QCheckBox::toggled, this, [ this, n ]( bool on )
+             {
+               if( d->operating )
+                 return;
+               setWindowEffect( n, on );
+             } );
+
+    if( n == shadermodules::Fog )
+      cb->setToolTip( tr( "Colors fade into the fog color with the distance "
+                          "to the camera (useful in perspective mode)" ) );
+    else if( n == shadermodules::DepthPeeling )
+    {
+      cb->setToolTip(
+        tr( "<p align=\"justify\">Slower but better transparency: "
+            "transparent objects are sorted per pixel, in layers (number "
+            "of layers: in Parameters)</p>" ) );
+      if( !da->depthPeelingAllowed() )
+      {
+        cb->setEnabled( false );
+        cb->setToolTip( tr( "Not supported by this OpenGL implementation" ) );
+      }
+    }
+  }
+  if( d->effectBoxes.empty() )
+    el->addWidget( new QLabel( tr( "No window effect available" ) ) );
+  d->effectsWidget = w;
+  d->effectsLayout->addWidget( w );
+
+  d->operating = wasOperating;
+}
+
+
+void Tools3DWindow::updateShaderTab()
+{
+  bool wasOperating = d->operating;
+  d->operating = true;
+
+  GLWidgetManager *da = glManager();
+  const set<string> & active = da->windowShaderModules();
+  for( auto & e : d->effectBoxes )
+    e.second->setChecked( active.count( e.first ) != 0 );
+  /* update() calls this at each notification of the window: rebuild the
+     parameter controls only when the active effects change, so that a
+     control being used is not replaced under the mouse */
+  if( !d->paramsBuilt || da->windowShaderModules() != d->paramModules )
+    buildParameterControls();
+
+  d->operating = wasOperating;
+}
+
+
+void Tools3DWindow::buildParameterControls()
+{
+  delete d->paramsWidget;  // deletes the controls it contains
+  QWidget *w = new QWidget;
+  QVBoxLayout *vl = new QVBoxLayout( w );
+  vl->setContentsMargins( 0, 0, 0, 0 );
+  vl->setSpacing( 2 );
+  d->paramsWidget = w;
+  d->paramsLayout->addWidget( w );
+
+  GLWidgetManager *da = glManager();
+  d->paramModules = da->windowShaderModules();
+  d->paramsBuilt = true;
+  bool any = false;
+  for( const string & name : da->windowShaderModules() )
+  {
+    carto::rc_ptr<IShaderModule> m = ShaderModuleRegistry::module( name );
+    if( m.isNull() )
+      continue;
+    any |= shaderwidgets::addModuleSection(
+      vl, name, m->parameters(),
+      [ da, name ]( const string & param )
+      { return da->windowShaderParameter( name, param ); },
+      [ da, name ]( const string & param, const vector<float> & v )
+      {
+        da->setWindowShaderParameter( name, param, v );
+        // parameter values are uniforms, read at drawing time: no need to
+        // rebuild the primitive lists (Refresh()), a repaint is enough
+        da->updateGL();
+      },
+      d->expandedModules, this );
+  }
+  if( !any )
+    vl->addWidget( new QLabel( tr( "No parameter" ) ) );
+}
+
+
+void Tools3DWindow::setWindowEffect( const string & name, bool enabled )
+{
+  // fog and depth peeling have their own switches, which also keep the
+  // window state in sync (AWindow3D::fog(), the depth peeling layers)
+  if( name == shadermodules::Fog )
+    setFog( enabled );
+  else if( name == shadermodules::DepthPeeling )
+    enableDepthPeeling( enabled );
+  else
+  {
+    GLWidgetManager *da = glManager();
+    if( enabled )
+      da->addWindowShaderModule( name );
+    else
+      da->removeWindowShaderModule( name );
+    _window->Refresh();  // the programs of the objects change
+  }
+
+  if( enabled )
+    d->expandedModules.insert( name );  // show its parameters
+  updateShaderTab();  // depth peeling may have been refused
+}

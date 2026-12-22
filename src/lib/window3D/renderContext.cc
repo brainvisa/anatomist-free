@@ -497,10 +497,11 @@ void RenderContext::setupOpenGLState()
     d->glwman->fogParameters().fogColor[1] = d->window->light()->Background()[1];
     d->glwman->fogParameters().fogColor[2] = d->window->light()->Background()[2];
     d->glwman->fogParameters().fogColor[3] = d->window->light()->Background()[3];
-    // fog module (anatomist.fog, a window effect): fades to the background
+    // fog module (anatomist.fog, a window effect): fades to the background,
+    // unless a fog color was chosen in the Shader tab of the window settings
     const GLfloat *bg = d->window->light()->Background();
-    d->glwman->setWindowShaderParameter( shadermodules::Fog, "color",
-                                         { bg[0], bg[1], bg[2], bg[3] } );
+    d->glwman->setWindowShaderParameterDefault(
+      shadermodules::Fog, "color", { bg[0], bg[1], bg[2], bg[3] } );
   }
   else
   {

@@ -36,6 +36,7 @@ set( _headers
     color/palette.h
     color/paletteList.h
     color/paletteselectwidget.h
+    color/shaderParameterWidgets.h
     color/Material.h
     color/Light.h
     color/wMaterial.h
@@ -306,6 +307,7 @@ set( _sources
     color/palette.cc
     color/paletteList.cc
     color/paletteselectwidget.cc
+    color/shaderParameterWidgets.cc
     color/Material.cc
     color/Light.cc
     color/wMaterial.cc

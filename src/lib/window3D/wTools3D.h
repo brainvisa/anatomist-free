@@ -37,12 +37,26 @@
 
 #include <anatomist/observer/Observer.h>
 #include <qwidget.h>
+#include <string>
 
 
 class AWindow3D;
 
+namespace anatomist
+{
+  class GLWidgetManager;
+}
 
-///	Settings for 3D windows
+
+/**	Settings for 3D windows.
+
+    Two tabs:
+    - General: rendering mode, perspective, culling, clipping...
+    - Shader: the window effects (shader modules applied to every object of
+      the window: fog, depth peeling, plugin effects declared with
+      scope=window), and their parameters. It is the window counterpart of
+      the Shader tab of the object Rendering window.
+*/
 class Tools3DWindow : public QWidget, public anatomist::Observer
 {
   Q_OBJECT
@@ -79,6 +93,19 @@ protected slots:
   void toggleSavingMode( int );
 
 private:
+  // Shader tab (window effects, see GLWidgetManager::windowShaderModules())
+  /// creates the Shader tab
+  QWidget* buildShaderTab();
+  /// (re)creates the effect check boxes from the shader module registry
+  void fillWindowEffects();
+  /// sets the check boxes and the layer count from the window
+  void updateShaderTab();
+  /// (re)creates the parameter controls of the active window effects
+  void buildParameterControls();
+  /// switches a window effect on or off
+  void setWindowEffect( const std::string & name, bool enabled );
+  anatomist::GLWidgetManager* glManager() const;
+
   struct Private;
   Private	*d;
 };
