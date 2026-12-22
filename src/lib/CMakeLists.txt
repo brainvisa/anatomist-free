@@ -442,6 +442,7 @@ set( _sources
     surface/fusiontexsurf.cc
     surface/glcomponent.cc
     surface/globject.cc
+    surface/IShaderModule.cc
     surface/mtexture.cc
     surface/planarfusion3d.cc
     surface/tesselatedmesh.cc

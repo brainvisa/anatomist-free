@@ -41,6 +41,7 @@
 #include <QOpenGLShaderProgram>
 #include <cartobase/smart/rcobject.h>
 #include <anatomist/surface/shaderTypes.h>
+#include <cartobase/object/object.h>
 
 
 namespace anatomist
@@ -124,6 +125,16 @@ namespace anatomist
         if( !std::isalnum( static_cast<unsigned char>( c ) ) )
           c = '_';
       return n;
+    }
+
+    bool operator == ( const ShaderParameter & other ) const
+    {
+      return type == other.type
+        && minimum == other.minimum
+        && maximum == other.maximum
+        && name == other.name
+        && label == other.label
+        && defaultValue == other.defaultValue;
     }
   };
 
@@ -325,6 +336,16 @@ namespace anatomist
       virtual void setupSceneUniforms( QOpenGLShaderProgram & program,
                                        GLWidgetManager & scene ) const = 0;
   };
+}
+
+
+namespace carto
+{
+  DECLARE_GENERIC_OBJECT_TYPE( anatomist::ShaderParameter )
+  DECLARE_GENERIC_OBJECT_TYPE( carto::rc_ptr<anatomist::IShaderModule> )
+  DECLARE_GENERIC_OBJECT_TYPE(
+    std::vector<carto::rc_ptr<anatomist::IShaderModule> > )
+  DECLARE_GENERIC_OBJECT_TYPE( std::vector<anatomist::ShaderParameter> )
 }
 
 #endif // ISHADER_MODULE_H
