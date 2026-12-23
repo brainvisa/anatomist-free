@@ -32,6 +32,7 @@
 */
 
 #include <anatomist/mobject/VObject.h>
+#include <anatomist/window/volumeRenderingWindow.h>
 #include <anatomist/color/objectPalette.h>
 #include <anatomist/object/actions.h>
 #include <anatomist/color/Material.h>
@@ -59,10 +60,11 @@ using namespace std;
 
 namespace
 {
-  /* Registers the "VObject" object type and its context menu.
-
-     The menu gives access to the palette and material editors under a
-     "Color" submenu. The palette drives the transfer function (texture 2).
+  /* Registers the "VObject" object type and its context menu:
+     - File > Save,
+     - Color > Palette (the palette drives the transfer function, texture 2),
+       Material,
+     - Fusion > Volume rendering properties (rendering mode, sampling step).
      Called once, through VObject::classType().
   */
   int registerClass()
@@ -77,10 +79,20 @@ namespace
     }
 
     vector<string> vl;
+    om->insertItem( vl, "File" );
+    vl.push_back( "File" );
+    om->insertItem( vl, "Save", &ObjectActions::saveStatic );
+    vl.clear();
     om->insertItem( vl, "Color" );
     vl.push_back( "Color" );
     om->insertItem( vl, "Palette", ObjectActions::colorPaletteMenuCallback() );
     om->insertItem( vl, "Material", ObjectActions::colorMaterialMenuCallback() );
+    vl.clear();
+    om->insertItem( vl, QT_TRANSLATE_NOOP( "QSelectMenu", "Fusion" ) );
+    vl.push_back( "Fusion" );
+    om->insertItem( vl, QT_TRANSLATE_NOOP( "QSelectMenu",
+                                           "Volume rendering properties" ),
+                    &VObject::volumeRenderingProperties );
     vl.clear();
 
     return type;
@@ -148,9 +160,10 @@ namespace
   /* Sets the common parameters of the VObject textures on the currently
      bound texture of the given target (GL_TEXTURE_1D or GL_TEXTURE_3D):
      clamp-to-edge wrapping on every relevant axis, and linear filtering
-     (trilinear interpolation for 3D textures).
+     (trilinear interpolation for 3D textures), or nearest if \p nearest
+     (VObject::Nearest interpolation).
   */
-  void setTextureParams( GLenum target )
+  void setTextureParams( GLenum target, bool nearest = false )
   {
     glTexParameteri( target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
     if( target == GL_TEXTURE_3D )
@@ -158,8 +171,9 @@ namespace
       glTexParameteri( target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
       glTexParameteri( target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE );
     }
-    glTexParameteri( target, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-    glTexParameteri( target, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+    GLint filter = nearest ? GL_NEAREST : GL_LINEAR;
+    glTexParameteri( target, GL_TEXTURE_MIN_FILTER, filter );
+    glTexParameteri( target, GL_TEXTURE_MAG_FILTER, filter );
   }
 
   /* CPU fallback for the gradient texture (texture 1), used when compute
@@ -468,6 +482,13 @@ struct VObject::Private
   GLuint volumeTex;
   carto::rc_ptr<QOpenGLShaderProgram> gradientProgram;
   bool gradientProgramFailed;   
+  // rendering options (volume rendering properties window)
+  VObject::RenderMode renderMode = VObject::Composite;
+  float samplingStep = 0.5f;   // in voxels
+  float opacityScale = 1.f;
+  bool shading = false;
+  float shadingStrength = 0.7f;
+  VObject::Interpolation interpolation = VObject::Linear;
 };
 
 VObject::Private::Private()
@@ -651,7 +672,7 @@ bool VObject::makeVolumeTexture(GLuint texName, const ViewState &state ) const
   {
     d->colorVolume = false;
     glBindTexture( GL_TEXTURE_3D, texName );
-    setTextureParams( GL_TEXTURE_3D );
+    setTextureParams( GL_TEXTURE_3D, d->interpolation == Nearest );
     GLCaps::glTexImage3D( GL_TEXTURE_3D, 0, GL_R32F, d->dimx, d->dimy,
                           d->dimz, 0, GL_RED, GL_FLOAT, fbuf.data() );
     te.minquant[0] = d->volumeMin;
@@ -674,7 +695,7 @@ bool VObject::makeVolumeTexture(GLuint texName, const ViewState &state ) const
       cbuf[i + 2] = uint8_t( ( cbuf[i + 2] * a + 127 ) / 255 );
     }
     glBindTexture( GL_TEXTURE_3D, texName );
-    setTextureParams( GL_TEXTURE_3D );
+    setTextureParams( GL_TEXTURE_3D, d->interpolation == Nearest );
     GLCaps::glTexImage3D( GL_TEXTURE_3D, 0, GL_RGBA8, d->dimx, d->dimy,
                           d->dimz, 0, GL_RGBA, GL_UNSIGNED_BYTE, cbuf.data() );
     // value range of the former VolRender for color volumes
@@ -774,7 +795,8 @@ bool VObject::makeTransferFunctionTexture( GLuint texName ) const
   }
 
   glBindTexture( GL_TEXTURE_1D, texName );
-  setTextureParams( GL_TEXTURE_1D );
+  // nearest: a label value maps to its own palette color, not a mix of two
+  setTextureParams( GL_TEXTURE_1D, d->interpolation == Nearest );
   glTexImage1D( GL_TEXTURE_1D, 0, GL_RGBA, N, 0, GL_RGBA,
                 GL_UNSIGNED_BYTE, data.data() );
   return true;
@@ -971,6 +993,12 @@ void VObject::updateObjectUniforms(QOpenGLShaderProgram* shader)
                           float( objpal->absValue1( glAPI(), pmin ) ) );
   shader->setUniformValue("u_paletteMin", 0.f);
   shader->setUniformValue("u_paletteMax", 1.f);
+  // rendering options
+  shader->setUniformValue( "u_renderMode", int( d->renderMode ) );
+  shader->setUniformValue( "u_stepFactor", d->samplingStep );
+  shader->setUniformValue( "u_opacityScale", d->opacityScale );
+  shader->setUniformValue( "u_shading", d->shading ? 1 : 0 );
+  shader->setUniformValue( "u_shadingStrength", d->shadingStrength );
   // shader->setUniformValue("u_paletteMin", pmin);
   // shader->setUniformValue("u_paletteMax", pmax);
 }
@@ -1075,3 +1103,116 @@ string VObject::viewStateID( glPart part, const ViewState & state ) const
 }
 
 
+// ---------------------------------------------------------------------------
+// Rendering options (edited in VolumeRenderingWindow)
+// ---------------------------------------------------------------------------
+
+VObject::RenderMode VObject::renderMode() const
+{
+  return d->renderMode;
+}
+
+
+void VObject::setRenderMode( RenderMode mode )
+{
+  if( mode == d->renderMode )
+    return;
+  d->renderMode = mode;
+  // uniforms are read at drawing time: nothing to rebuild, only a redraw
+  setChanged();
+}
+
+
+float VObject::samplingStep() const
+{
+  return d->samplingStep;
+}
+
+
+void VObject::setSamplingStep( float step )
+{
+  step = std::clamp( step, 0.05f, 4.f );   // same bounds as the shader
+  if( step == d->samplingStep )
+    return;
+  d->samplingStep = step;
+  setChanged();
+}
+
+
+float VObject::opacityScale() const
+{
+  return d->opacityScale;
+}
+
+
+void VObject::setOpacityScale( float scale )
+{
+  scale = std::clamp( scale, 0.f, 2.f );
+  if( scale == d->opacityScale )
+    return;
+  d->opacityScale = scale;
+  setChanged();
+}
+
+
+bool VObject::shading() const
+{
+  return d->shading;
+}
+
+
+void VObject::setShading( bool enabled )
+{
+  if( enabled == d->shading )
+    return;
+  d->shading = enabled;
+  setChanged();
+}
+
+
+float VObject::shadingStrength() const
+{
+  return d->shadingStrength;
+}
+
+
+void VObject::setShadingStrength( float strength )
+{
+  strength = std::clamp( strength, 0.f, 1.f );
+  if( strength == d->shadingStrength )
+    return;
+  d->shadingStrength = strength;
+  setChanged();
+}
+
+
+VObject::Interpolation VObject::interpolation() const
+{
+  return d->interpolation;
+}
+
+
+void VObject::setInterpolation( Interpolation interp )
+{
+  if( interp == d->interpolation )
+    return;
+  d->interpolation = interp;
+  // the filter is a texture parameter, set when the textures are built:
+  // rebuild the volume (tex 0) and palette (tex 2) textures
+  glSetTexImageChanged( true, 0 );
+  glSetTexImageChanged( true, 2 );
+  setChanged();
+}
+
+
+void VObject::volumeRenderingProperties( const set<AObject *> & objects )
+{
+  set<VObject *> vobjs;
+  for( AObject *o : objects )
+    if( VObject *vo = dynamic_cast<VObject *>( o ) )
+      vobjs.insert( vo );
+  if( vobjs.empty() )
+    return;
+  // the window deletes itself when closed, or when its objects are deleted
+  ( new VolumeRenderingWindow( vobjs ) )->show();
+}

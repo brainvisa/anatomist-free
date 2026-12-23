@@ -36,6 +36,7 @@
 
 #include <anatomist/mobject/objectVector.h>
 #include <anatomist/surface/glcomponent.h>
+#include <set>
 
 class QOpenGLShaderProgram;
 
@@ -74,12 +75,44 @@ namespace anatomist
 
       The source volume is inserted as a child object: VObject inherits its
       referential and keeps it alive while in use.
+
+      Rendering options (object menu: Fusion > Volume rendering properties):
+      - renderMode(): Composite (default: colors and opacities accumulated
+        front to back), MIP (maximum intensity projection: the brightest
+        sample of each ray, through the palette) or Sum (palette colors
+        added along each ray, clamped to 1);
+      - samplingStep(): step along the rays, in voxels (0.5 by default);
+      - opacityScale(): factor on the palette alpha (1 by default);
+      - shading(), shadingStrength(): lighting of the samples by the window
+        light, with the density gradient as normal (composite mode);
+      - interpolation(): Linear (default) or Nearest, e.g. for label
+        volumes; applies to the volume and palette textures.
+      All but the interpolation are shader uniforms (u_renderMode,
+      u_stepFactor, u_opacityScale, u_shading, u_shadingStrength), read at
+      drawing time: changing them only needs a redraw.
   */
   class VObject : public ObjectVector, public GLComponent
   {
    
   public:
     struct Private;
+
+    /// Ray-marching mode (u_renderMode in volume.fs.glsl)
+    enum RenderMode
+    {
+      Composite = 0,  ///< colors and opacities accumulated front to back
+                      ///< (former VRShader)
+      MIP = 1,        ///< maximum intensity projection (former MIPShader)
+      Sum = 2         ///< palette colors added along the ray, clamped to 1
+                      ///< (former SumShader)
+    };
+
+    /// Filtering of the volume and palette textures
+    enum Interpolation
+    {
+      Linear = 0,   ///< trilinear: smooth, for continuous values
+      Nearest = 1   ///< nearest voxel: exact values, for label volumes
+    };
 
     /** Builds a volume renderer for the given volume object.
         \param vol source volume. Must be an AVolume<T> with a scalar voxel
@@ -156,6 +189,39 @@ namespace anatomist
         Textures are bound by the generic GLObjectUniforms mechanism.
     */
     virtual void updateObjectUniforms(QOpenGLShaderProgram* shader) override;
+
+    // --- Rendering options ---
+
+    RenderMode renderMode() const;
+    /** Sets the ray-marching mode. Like other AObject setters, it only marks
+        the object as changed: call notifyObservers() afterwards to redraw
+        the windows. */
+    void setRenderMode( RenderMode mode );
+    /// Sampling step along the rays, in voxels (smallest voxel size)
+    float samplingStep() const;
+    /** Sets the sampling step, in voxels, clamped to [0.05, 4]: smaller is
+        finer and slower. Opacities are corrected for the step, so the
+        overall look does not depend on it. Call notifyObservers() after. */
+    void setSamplingStep( float step );
+
+    /// Factor applied to the palette opacity, in [0, 2]
+    float opacityScale() const;
+    void setOpacityScale( float scale );
+    /// Lighting of the samples (composite mode)
+    bool shading() const;
+    void setShading( bool enabled );
+    /// Lighting strength, in [0, 1]: 0 unlit colors, 1 fully shaded
+    float shadingStrength() const;
+    void setShadingStrength( float strength );
+    /** Texture filtering. Rebuilds the volume texture (the volume is read
+        again) and the palette texture. Call notifyObservers() after. */
+    Interpolation interpolation() const;
+    void setInterpolation( Interpolation interp );
+
+    /** Object menu callback (Fusion > Volume rendering properties): opens
+        the volume rendering properties window for the VObjects among
+        \p objects. */
+    static void volumeRenderingProperties( const std::set<AObject *> & objects );
 
     // --- Change notification ---
 

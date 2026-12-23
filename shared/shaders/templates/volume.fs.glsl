@@ -10,6 +10,20 @@ uniform float u_volumeMin;
 uniform float u_paletteMin;
 uniform float u_paletteMax;
 uniform int   u_colorVolume; // 1 if the volume is RGB/RGBA, 0 if scalar
+// rendering mode, set by the VObject (VObject::RenderMode):
+// 0 = composite (default, also when the uniform is not set),
+// 1 = maximum intensity projection (MIP),
+// 2 = sum: palette colors added along the ray (former SumShader)
+uniform int   u_renderMode;
+// sampling step along the rays, in voxels (smallest voxel size), set by the
+// VObject. 0 (uniform not set): half a voxel
+uniform float u_stepFactor;
+// opacity factor applied to the palette alpha (VObject::opacityScale())
+uniform float u_opacityScale;
+// lighting of the samples, composite mode (VObject::shading()): 0 off, 1 on,
+// and its strength in [0, 1] (0: unlit colors, 1: fully shaded)
+uniform int   u_shading;
+uniform float u_shadingStrength;
 
 uniform int   u_activeClipPlanes;
 uniform vec4  u_clipPlane0;
@@ -38,6 +52,27 @@ const float earlyTerminationAlpha = 0.95; // accumulated alpha ending the ray
 // ratio between the current step and the reference step (1 voxel),
 // used for opacity correction. Set in main().
 float g_stepRatio = 1.0;
+
+// lighting: gradient (object space) to eye space normal, and the light.
+// Set in main().
+mat3 g_normalMatrix = mat3( 1.0 );
+vec4 g_lightPos = vec4( 0.0, 0.0, 1.0, 0.0 );
+
+// Lighting factor of a sample: two-sided Lambert with the window light,
+// using the density gradient as normal. 1 where the gradient vanishes
+// (homogeneous region: no surface to shade).
+float shadeFactor( vec3 texCoord, vec4 eyePos )
+{
+    vec3 grad = texture( u_texture3D[1], texCoord ).xyz;
+    if( dot( grad, grad ) < 1e-12 )
+        return 1.0;
+    vec3 n = normalize( g_normalMatrix * -grad );
+    // directional light (w = 0) or point light
+    vec3 l = g_lightPos.w == 0.0 ? normalize( g_lightPos.xyz )
+                                 : normalize( g_lightPos.xyz - eyePos.xyz );
+    float lit = 0.25 + 0.75 * abs( dot( n, l ) );   // ambient + diffuse
+    return mix( 1.0, lit, clamp( u_shadingStrength, 0.0, 1.0 ) );
+}
 
 // pseudo-random value in [0, 1) per pixel, to jitter the ray start
 float pixelNoise( vec2 p )
@@ -91,25 +126,44 @@ vec4 transferFunction( float raw )
     return texture( u_texture1D[0], paletteT );
 }
 
+// value of the volume at a sample: the scalar in .r, or for a color volume
+// the color (rgb) and alpha (a)
+vec4 rawSample( vec3 texCoord )
+{
+    vec4 voxel = texture( u_texture3D[0], texCoord );
+    if( u_colorVolume != 0 )
+        // premultiplied texture: recover the correctly interpolated color
+        return vec4( min( voxel.rgb / max( voxel.a, 1e-4 ), vec3(1.0) ),
+                     voxel.a );
+    return voxel;
+}
+
+// color of a value through the palette (no opacity correction)
+vec4 sampleColor( vec4 raw )
+{
+    if( u_colorVolume != 0 )
+        return vec4( transferFunction( raw.r ).r,
+                     transferFunction( raw.g ).g,
+                     transferFunction( raw.b ).b,
+                     transferFunction( raw.a ).a );
+    return transferFunction( raw.r );
+}
+
+// intensity compared by the MIP: the value, or for a color volume its
+// brightest channel
+float intensity( vec4 raw )
+{
+    return u_colorVolume != 0 ? max( max( raw.r, raw.g ), raw.b ) : raw.r;
+}
+
 float sampleAlpha( vec3 texCoord, vec4 eyePos, out vec4 tf )
 {
     tf = vec4(0.0);
     if( isClipped(eyePos) )
         return 0.0;
 
-    vec4 voxel = texture( u_texture3D[0], texCoord );
-    if( u_colorVolume != 0 )
-    {
-        // premultiplied texture: recover the correctly interpolated color
-        vec3 color = min( voxel.rgb / max( voxel.a, 1e-4 ), vec3(1.0) );
-        color.r = transferFunction( color.r ).r;
-        color.g = transferFunction( color.g ).g;
-        color.b = transferFunction( color.b ).b;
-        float alpha = transferFunction( voxel.a ).a ;
-        tf = vec4( color, alpha );
-    }
-    else
-        tf = transferFunction( voxel.r );
+    tf = sampleColor( rawSample( texCoord ) );
+    tf.a = min( tf.a * u_opacityScale, 1.0 );
 
     if( tf.a <= 0.01 )
         return 0.0;
@@ -151,10 +205,13 @@ void main()
         discard;
     tNear = max( tNear, 0.0 );   // perspective: camera inside the box
 
-    // step: half the smallest voxel size, opacity corrected accordingly
+    // step: a fraction of the smallest voxel size (half by default), opacity
+    // corrected accordingly
     vec3 voxelSize = (u_bmax - u_bmin) / vec3( textureSize( u_texture3D[0], 0 ) );
     float refStep = min( min( voxelSize.x, voxelSize.y ), voxelSize.z );
-    float stepSizeMM = 0.5 * refStep;
+    float stepFactor = u_stepFactor > 0.0 ? clamp( u_stepFactor, 0.05, 4.0 )
+                                          : 0.5;
+    float stepSizeMM = stepFactor * refStep;
     g_stepRatio = stepSizeMM / refStep;
     // jitter: start each ray at a random fraction of a step, so that the
     // samples of neighboring pixels are not at the same depths (regular
@@ -167,6 +224,10 @@ void main()
     vec3 texCoord = ( entryPointObj - u_bmin ) / ( u_bmax - u_bmin );
     vec3 stepTex = rayDir * stepSizeMM / ( u_bmax - u_bmin );
 
+    g_normalMatrix = transpose( inverse( mat3( gl_ModelViewMatrix ) ) );
+    g_lightPos = gl_LightSource[0].position;   // eye space
+    bool shading = u_shading != 0;
+
     vec4 currentPosEye = gl_ModelViewMatrix * vec4( entryPointObj, 1.0 );
     vec4 eyeStep = gl_ModelViewMatrix * vec4( rayDir * stepSizeMM, 0.0 );
 
@@ -174,6 +235,20 @@ void main()
     vec4 firstEye = vec4( 0.0 ), depthHitEye = vec4( 0.0 );
     vec3 hitTex = vec3( 0.0 );
     vec4 accum = vec4( 0.0 );
+
+    // MIP: brightest sample of the ray (not clipped), and where it is
+    bool mip = u_renderMode == 1;
+    bool mipFound = false;
+    float mipValue = 0.0;
+    vec4 mipRaw = vec4( 0.0 ), mipEye = vec4( 0.0 );
+    vec3 mipTex = vec3( 0.0 );
+
+    // sum: palette colors (rgb and alpha) added along the ray, as the former
+    // SumShader did with additive blending (GL_ONE, GL_ONE) of its slices.
+    // Each sample is weighted by the step, in voxels, so that the result
+    // does not depend on the sampling step.
+    bool sum = u_renderMode == 2;
+    vec4 sumAccum = vec4( 0.0 );
 
     for( int i = 0; i < numSteps; ++i )
     {
@@ -183,6 +258,49 @@ void main()
         if( any( lessThan( texCoord, vec3( -1e-3 ) ) )
             || any( greaterThan( texCoord, vec3( 1.0 + 1e-3 ) ) ) )
             break;
+
+        if( mip )
+        {
+            // the whole ray is read: no accumulation, no early termination
+            if( !isClipped( currentPosEye ) )
+            {
+                vec4 raw = rawSample( texCoord );
+                float v = intensity( raw );
+                if( !mipFound || v > mipValue )
+                {
+                    mipFound = true;
+                    mipValue = v;
+                    mipRaw = raw;
+                    mipEye = currentPosEye;
+                    mipTex = texCoord;
+                }
+            }
+            texCoord += stepTex;
+            currentPosEye += eyeStep;
+            continue;
+        }
+
+        if( sum )
+        {
+            if( !isClipped( currentPosEye ) )
+            {
+                vec4 tf = sampleColor( rawSample( texCoord ) );
+                // first sample that adds something: depth of the volume
+                if( !firstFound && max( max( tf.r, tf.g ), tf.b ) > 1.0 / 255.0 )
+                {
+                    firstFound = true;
+                    firstEye = currentPosEye;
+                    hitTex = texCoord;
+                }
+                sumAccum += tf * g_stepRatio;
+                // saturated (the result is clamped to 1): nothing more to add
+                if( all( greaterThanEqual( sumAccum, vec4( 1.0 ) ) ) )
+                    break;
+            }
+            texCoord += stepTex;
+            currentPosEye += eyeStep;
+            continue;
+        }
 
         vec4 tf;
         float a = sampleAlpha( texCoord, currentPosEye, tf );
@@ -194,7 +312,10 @@ void main()
                 firstEye = currentPosEye;
                 hitTex = texCoord;
             }
-            accum.rgb += ( 1.0 - accum.a ) * a * tf.rgb;
+            vec3 rgb = tf.rgb;
+            if( shading )
+                rgb *= shadeFactor( texCoord, currentPosEye );
+            accum.rgb += ( 1.0 - accum.a ) * a * rgb;
             accum.a   += ( 1.0 - accum.a ) * a;
 
             if( !depthHit && accum.a >= depthAlphaThreshold )
@@ -212,14 +333,41 @@ void main()
         currentPosEye += eyeStep;
     }
 
-    // empty ray: nothing to draw, and no depth either (otherwise the proxy
-    // box hides what is behind it, or uses a depth peeling layer)
-    if( accum.a < 1.0 / 255.0 )
-        discard;
-
-    // depth and position of the volume for this pixel: where the ray became
-    // mostly opaque, or else its first visible sample
-    vec4 surfaceEye = depthHit ? depthHitEye : firstEye;
+    vec4 color, surfaceEye;
+    if( sum )
+    {
+        // clamped, as the framebuffer did; nothing added: nothing drawn
+        color = clamp( sumAccum, 0.0, 1.0 );
+        color.a = min( color.a * u_opacityScale, 1.0 );
+        if( !firstFound || max( max( color.r, color.g ), color.b ) < 1.0 / 255.0 )
+            discard;
+        surfaceEye = firstEye;
+    }
+    else if( mip )
+    {
+        // color of the maximum through the palette, with its own alpha (no
+        // opacity correction: a single sample); placed at the maximum, for
+        // the depth and the effects
+        if( !mipFound )
+            discard;
+        color = sampleColor( mipRaw );
+        color.a = min( color.a * u_opacityScale, 1.0 );
+        if( color.a < 1.0 / 255.0 )
+            discard;   // below the palette: draws nothing, writes no depth
+        surfaceEye = mipEye;
+        hitTex = mipTex;
+    }
+    else
+    {
+        // empty ray: nothing to draw, and no depth either (otherwise the
+        // proxy box hides what is behind it, or uses a depth peeling layer)
+        if( accum.a < 1.0 / 255.0 )
+            discard;
+        color = vec4( accum.rgb / max( accum.a, 1e-4 ), accum.a );
+        // depth and position of the volume for this pixel: where the ray
+        // became mostly opaque, or else its first visible sample
+        surfaceEye = depthHit ? depthHitEye : firstEye;
+    }
     float fragDepth = eyeToWindowDepth( surfaceEye );
     gl_FragDepth = fragDepth;   // depth peeling refines it below
 
@@ -227,11 +375,8 @@ void main()
     v_eyeVertexPosition = surfaceEye;
     vec3 grad = texture( u_texture3D[1], hitTex ).xyz;
     vec3 eyeRay = normalize( ( gl_ModelViewMatrix * vec4( rayDir, 0.0 ) ).xyz );
-    normal = dot( grad, grad ) > 1e-12
-        ? normalize( transpose( inverse( mat3( gl_ModelViewMatrix ) ) ) * -grad )
-        : -eyeRay;
-
-    vec4 color = vec4( accum.rgb / max( accum.a, 1e-4 ), accum.a );
+    normal = dot( grad, grad ) > 1e-12 ? normalize( g_normalMatrix * -grad )
+                                       : -eyeRay;
 
     #define PEEL_DEPTH fragDepth
     {Effect Call}

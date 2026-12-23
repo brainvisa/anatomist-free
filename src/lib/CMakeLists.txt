@@ -227,6 +227,7 @@ set( _headers
     window/qwindow.h
     window/qWinFactory.h
     window/viewstate.h
+    window/volumeRenderingWindow.h
     window/winFactory.h
     window/Window.h
     window3D/agraphicsview_p.h
@@ -491,6 +492,7 @@ set( _sources
     window/qwindow.cc
     window/qWinFactory.cc
     window/viewstate.cc
+    window/volumeRenderingWindow.cc
     window/winFactory.cc
     window/Window.cc
     window3D/agraphicsview.cc
